@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.client.rendering;
 
+import com.gtnewhorizons.angelica.api.terrain.TerrainFog;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import org.embeddedt.embeddium.impl.render.chunk.fog.FogService;
 import org.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
@@ -9,14 +10,24 @@ public class AngelicaFogService implements FogService {
 
     private final float[] fogColorArray = new float[4];
 
+    private static TerrainFog fog;
+
+    public static TerrainFog setFog(TerrainFog override) {
+        final var previous = fog;
+        fog = override;
+        return previous;
+    }
+
     @Override
     public float getFogEnd() {
-        return GLSMFog.getFogState().getEnd();
+        final float value = GLSMFog.getFogState().getEnd();
+        return fog == null ? value : fog.end(value);
     }
 
     @Override
     public float getFogStart() {
-        return GLSMFog.getFogState().getStart();
+        final float value = GLSMFog.getFogState().getStart();
+        return fog == null ? value : fog.start(value);
     }
 
     @Override
@@ -42,6 +53,7 @@ public class AngelicaFogService implements FogService {
         fogColorArray[1] = (float) color.y;
         fogColorArray[2] = (float) color.z;
         fogColorArray[3] = fogState.getFogAlpha();
+        if (fog != null) fog.color(fogColorArray);
         return fogColorArray;
     }
 
