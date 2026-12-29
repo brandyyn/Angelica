@@ -1,5 +1,6 @@
 package com.prupe.mcpatcher.sky;
 
+import com.gtnewhorizons.angelica.api.shaders.SkyLayerFilter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -102,6 +103,14 @@ public class SkyRenderer {
         return defaultTexture;
     }
 
+    private static SkyLayerFilter layerFilter;
+
+    public static SkyLayerFilter setLayerFilter(SkyLayerFilter filter) {
+        final var previous = layerFilter;
+        layerFilter = filter;
+        return previous;
+    }
+
     private static WorldEntry getWorldEntry(int worldType) {
         WorldEntry entry = worldSkies.get(worldType);
         if (entry == null) {
@@ -136,6 +145,9 @@ public class SkyRenderer {
                     }
                 } else if (layer.properties.valid()) {
                     logger.fine("loaded %s", resource);
+                    if (layerFilter != null && !layerFilter.include(resource, layer.texture,
+                        layer.properties.getString("source", ""), layer.properties.getString("texture", ""),
+                        layer.properties.getString("resource", ""))) continue;
                     skies.add(layer);
                     textures.add(layer.texture);
                 }
