@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizons.angelica.glsm.states.FogState;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
@@ -55,6 +56,7 @@ public final class VertexKey {
     private static final int BIT_LINE_STIPPLE        = BIT_UNIT23_UV_FROM_UNIT0 + 1;
     private static final int BIT_INSTANCING          = BIT_LINE_STIPPLE + 1;
     private static final int BIT_CLIP_EMULATED       = BIT_INSTANCING + 3;
+    private static final int BIT_FOG_FADE = BIT_CLIP_EMULATED + 1;
     private static final long INSTANCING_MASK        = 0x7L;
 
     static {
@@ -75,6 +77,11 @@ public final class VertexKey {
 
     private VertexKey(long packed) {
         this.packed = packed;
+    }
+
+    static int fragmentFog(long bits) {
+        if (((bits >>> BIT_FOG_DIST_MODE) & 3) != FogState.FRAGMENT_RADIAL) return 0;
+        return (bits & (1L << BIT_FOG_FADE)) == 0 ? FogState.FRAGMENT_RADIAL : FogState.FRAGMENT_RADIAL_FADE;
     }
 
     public long pack() { return packed; }
@@ -171,8 +178,9 @@ public final class VertexKey {
 
         if (glCtx.fogMode.isEnabled()) {
             bits |= (1L << BIT_FOG);
-            final int fogDistMode = glCtx.fogState.getFogDistanceMode();
-            bits |= ((long) fogDistMode & 0x3) << BIT_FOG_DIST_MODE;
+            final int mode = glCtx.fogState.getShaderDistanceMode();
+            if (mode == FogState.FRAGMENT_RADIAL_FADE) bits |= 1L << BIT_FOG_FADE;
+            bits |= (long) Math.min(mode, FogState.FRAGMENT_RADIAL) << BIT_FOG_DIST_MODE;
         }
 
         if (glCtx.normalizeState.isEnabled()) {

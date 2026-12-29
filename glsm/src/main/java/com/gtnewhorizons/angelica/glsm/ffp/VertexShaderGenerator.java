@@ -127,7 +127,7 @@ public final class VertexShaderGenerator {
         if (key.unitTexCoordEnabled(2)) sb.append("out vec4 v_TexCoord2;\n");
         if (key.unitTexCoordEnabled(3)) sb.append("out vec4 v_TexCoord3;\n");
         if (key.fogEnabled()) {
-            sb.append("out float v_FogCoord;\n");
+            sb.append(VertexKey.fragmentFog(key.pack()) == 0 ? "out float v_FogCoord;\n" : "out vec3 v_FogEye;\n");
         }
         sb.append('\n');
     }
@@ -394,6 +394,10 @@ public final class VertexShaderGenerator {
 
     private static void emitFogDistance(StringBuilder sb, VertexKey key) {
         sb.append("  // Fog distance\n");
+        if (VertexKey.fragmentFog(key.pack()) != 0) {
+            sb.append("  v_FogEye = eyePos.xyz;\n");
+            return;
+        }
         final String own = FfpGlsl.fogDistance(key.fogDistanceMode(), "eyePos");
         final String fog = key.lineQuads() ? acrossLine(own, FfpGlsl.fogDistance(key.fogDistanceMode(), "lineEyeOther")) : own;
         sb.append("  v_FogCoord = ").append(fog).append(";\n");

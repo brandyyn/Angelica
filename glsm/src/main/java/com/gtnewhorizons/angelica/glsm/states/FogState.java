@@ -6,12 +6,33 @@ import org.joml.Vector3d;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
+import java.util.function.IntSupplier;
 
 @Getter @Setter
 public class FogState implements ISettableState<FogState> {
     public static final int DISTANCE_EYE_RADIAL = 0;
     public static final int DISTANCE_EYE_PLANE = 1;
     public static final int DISTANCE_EYE_PLANE_ABS = 2;
+
+    public static final int FRAGMENT_RADIAL = 3;
+    public static final int FRAGMENT_RADIAL_FADE = 4;
+    private static IntSupplier distanceOverride;
+
+    public static IntSupplier setDistanceOverride(IntSupplier mode) {
+        final var previous = distanceOverride;
+        distanceOverride = mode;
+        return previous;
+    }
+
+    public int getShaderDistanceMode() {
+        final int mode = distanceOverride == null ? -1 : distanceOverride.getAsInt();
+        return mode < 0 ? fogDistanceMode : mode;
+    }
+
+    public int getFogDistanceMode() {
+        final int mode = getShaderDistanceMode();
+        return mode >= FRAGMENT_RADIAL ? DISTANCE_EYE_RADIAL : mode;
+    }
 
     private static final double LN2 = Math.log(2.0);
     private static final double SQRT_LN2 = Math.sqrt(LN2);
