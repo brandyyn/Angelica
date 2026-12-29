@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.rendering;
 
 import com.gtnewhorizons.angelica.api.terrain.TerrainRendering;
-import com.gtnewhorizons.angelica.api.tesr.ModelPartBatch;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -31,7 +30,6 @@ public final class RenderRecovery {
         }
         GbufferPrograms.resetAfterCrash();
         TerrainRendering.resetAfterCrash();
-        ModelPartBatch.resetAfterCrash();
         GLStateManager.reset();
         GLDebug.resetGroupStack();
         final Minecraft mc = Minecraft.getMinecraft();

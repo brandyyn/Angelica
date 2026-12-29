@@ -734,7 +734,7 @@ public final class ModelPartBatcher {
             r.bail(BailReason.RECORDING);
             return false;
         }
-        if (ModelPartBatch.isImmediate() || !r.queuePart(part, scale, builder)) {
+        if (ModelPartBatch.isImmediate(part) || !r.queuePart(part, scale, builder)) {
             r.liveFallbacks++;
             return false;
         }

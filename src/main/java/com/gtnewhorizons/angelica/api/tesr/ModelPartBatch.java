@@ -3,29 +3,24 @@ package com.gtnewhorizons.angelica.api.tesr;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import net.minecraft.client.model.ModelRenderer;
 
+import java.util.function.Predicate;
+
 /** For parts that override {@code ModelRenderer.render} */
 public final class ModelPartBatch {
 
-    private static int immediateDepth;
+    private static Predicate<ModelRenderer> immediate;
 
     private ModelPartBatch() {}
 
-    /** Render parts immediately while per-draw state cannot be captured. Pair with endImmediate in finally. */
-    public static void beginImmediate() {
-        immediateDepth++;
+    /** Return true for parts whose draw state cannot be captured by the batch. */
+    public static Predicate<ModelRenderer> setImmediateFilter(Predicate<ModelRenderer> filter) {
+        final var previous = immediate;
+        immediate = filter;
+        return previous;
     }
 
-    public static void endImmediate() {
-        if (immediateDepth == 0) throw new IllegalStateException("endImmediate without beginImmediate");
-        immediateDepth--;
-    }
-
-    public static void resetAfterCrash() {
-        immediateDepth = 0;
-    }
-
-    public static boolean isImmediate() {
-        return immediateDepth != 0;
+    public static boolean isImmediate(ModelRenderer part) {
+        return immediate != null && immediate.test(part);
     }
 
     /** @return false if it cannot be batched */

@@ -6,19 +6,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelPartBatchTest {
     @Test
-    void immediateScopesNestAndRecover() {
+    void restoresPreviousFilter() {
+        final var previous = ModelPartBatch.setImmediateFilter(part -> true);
         try {
-            ModelPartBatch.beginImmediate();
-            ModelPartBatch.beginImmediate();
-            ModelPartBatch.endImmediate();
-            assertTrue(ModelPartBatch.isImmediate());
-            ModelPartBatch.endImmediate();
-            assertFalse(ModelPartBatch.isImmediate());
-            assertThrows(IllegalStateException.class, ModelPartBatch::endImmediate);
-            ModelPartBatch.beginImmediate();
+            assertTrue(ModelPartBatch.isImmediate(null));
+            final var first = ModelPartBatch.setImmediateFilter(null);
+            assertFalse(ModelPartBatch.isImmediate(null));
+            ModelPartBatch.setImmediateFilter(first);
+            assertTrue(ModelPartBatch.isImmediate(null));
         } finally {
-            ModelPartBatch.resetAfterCrash();
+            ModelPartBatch.setImmediateFilter(previous);
         }
-        assertFalse(ModelPartBatch.isImmediate());
     }
 }
