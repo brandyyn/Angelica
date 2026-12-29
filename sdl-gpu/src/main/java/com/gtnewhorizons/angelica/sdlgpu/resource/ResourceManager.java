@@ -1689,11 +1689,22 @@ public final class ResourceManager {
     }
 
     public static final int[] XFER_BUCKET_SIZES = { 4096, 16384, 65536, 262144, 1048576, 4194304 };
+    // Upload batches drain and refill the same buckets. Keep up to 32 KiB per bucket across drains.
+    private static final class TransferQueue extends LongArrayFIFOQueue {
+        @Override
+        public long dequeueLong() {
+            if (length > 4096 || start == end) return super.dequeueLong();
+            final long handle = array[start];
+            if (++start == length) start = 0;
+            return handle;
+        }
+    }
+
     private final Object xferPoolLock = new Object();
     private final LongArrayFIFOQueue[] xferFreeBuckets = new LongArrayFIFOQueue[XFER_BUCKET_SIZES.length];
     {
         for (int i = 0; i < XFER_BUCKET_SIZES.length; i++) {
-            xferFreeBuckets[i] = new LongArrayFIFOQueue();
+            xferFreeBuckets[i] = new TransferQueue();
         }
     }
 
