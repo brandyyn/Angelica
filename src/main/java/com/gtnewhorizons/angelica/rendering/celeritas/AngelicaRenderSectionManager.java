@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.celeritas;
 
+import com.gtnewhorizons.angelica.api.terrain.TerrainView;
 import com.gtnewhorizons.angelica.debug.screen.DebugScreenEntries;
 import com.cardinalstar.cubicchunks.world.ICubicWorld;
 import com.gtnewhorizons.angelica.client.rendering.AngelicaFogService;
@@ -117,7 +118,8 @@ public class AngelicaRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean useFogOcclusion() {
-        return ClientProxy.options().performance.useFogOcclusion && !IrisShaderProviderHolder.isActive();
+        return !TerrainView.current().disableCulling() && !TerrainView.current().disableFog()
+            && ClientProxy.options().performance.useFogOcclusion && !IrisShaderProviderHolder.isActive();
     }
 
     @Override
@@ -127,6 +129,7 @@ public class AngelicaRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean shouldUseOcclusionCulling(Viewport positionedViewport, boolean spectator) {
+        if (TerrainView.current().disableCulling()) return false;
         final var camera = Minecraft.getMinecraft().renderViewEntity;
         if (spectator || (camera != null && camera.noClip)) {
             final var camBlockPos = positionedViewport.getBlockCoord();

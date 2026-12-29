@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.client.rendering;
 
+import com.gtnewhorizons.angelica.api.terrain.TerrainView;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import org.embeddedt.embeddium.impl.render.chunk.fog.FogService;
 import org.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
@@ -11,16 +12,19 @@ public class AngelicaFogService implements FogService {
 
     @Override
     public float getFogEnd() {
+        if (TerrainView.current().disableFog()) return Float.MAX_VALUE;
         return GLSMFog.getFogState().getEnd();
     }
 
     @Override
     public float getFogStart() {
+        if (TerrainView.current().disableFog()) return Float.MAX_VALUE;
         return GLSMFog.getFogState().getStart();
     }
 
     @Override
     public float getFogDensity() {
+        if (TerrainView.current().disableFog()) return 0.0f;
         return GLSMFog.getFogState().getDensity();
     }
 
@@ -47,7 +51,7 @@ public class AngelicaFogService implements FogService {
 
     @Override
     public ChunkFogMode getFogMode() {
-        if (!GLSMFog.getFogMode().isEnabled()) {
+        if (TerrainView.current().disableFog() || !GLSMFog.getFogMode().isEnabled()) {
             return ChunkFogMode.NONE;
         }
         return ChunkFogMode.fromGLMode(GLSMFog.getFogState().getFogMode());

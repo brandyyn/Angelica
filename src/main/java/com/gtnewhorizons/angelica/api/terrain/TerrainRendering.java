@@ -87,6 +87,7 @@ public final class TerrainRendering {
 
     /** Called after a crash recovery. Drops scopes a draw left open when it threw. */
     public static void resetAfterCrash() {
+        TerrainView.set(TerrainView.DEFAULT);
         terrainDrawDepth = 0;
         terrainDrawPushed = false;
         ownAttributesDepth = 0;
