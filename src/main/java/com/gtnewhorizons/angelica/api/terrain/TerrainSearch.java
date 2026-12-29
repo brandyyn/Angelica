@@ -10,7 +10,7 @@ public final class TerrainSearch {
     private final Vector3ic origin;
     private final int radius;
 
-    /** Coordinates and horizontal radius in sections. Use a loaded section inside the world. */
+    /** Section coordinates and minimum window radius. Disables camera-distance clipping inside the lattice. */
     public TerrainSearch(int x, int y, int z, int radius) {
         if (radius < 0) throw new IllegalArgumentException("Negative search radius");
         this.origin = new Vector3i(x, y, z);
