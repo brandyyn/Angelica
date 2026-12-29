@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.api.tesr.BatchDrawState;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
@@ -399,6 +400,19 @@ public final class TesrBatchRenderer {
         return AngelicaBufferSource.packAbgr(color.getRed(), color.getGreen(), color.getBlue(), color.getAlpha());
     }
 
+    private static BatchDrawState drawState;
+
+    public static BatchDrawState setDrawState(BatchDrawState state) {
+        final var previous = drawState;
+        drawState = state;
+        return previous;
+    }
+
+    static BatchDrawState beginDrawState() {
+        final var state = drawState;
+        return state != null && state.begin() ? state : null;
+    }
+
     public void flush() {
         BatchStateGuard.suspend();
         try {
@@ -452,6 +466,15 @@ public final class TesrBatchRenderer {
     }
 
     private void flushNow() {
+        final var state = TesrBatchRenderer.beginDrawState();
+        try {
+            flushNowInner();
+        } finally {
+            if (state != null) state.end();
+        }
+    }
+
+    private void flushNowInner() {
         final RetainedTesrGroups hook = activePass >= 0 ? retained[activePass] : null;
         if (Tracy.ENABLED) Tracy.beginZone(Z_TESR_OPAQUE);
         try {
@@ -492,6 +515,15 @@ public final class TesrBatchRenderer {
 
     private void flushAfterDeferredNow() {
         if (!deferredFlushPending) return;
+        final var state = TesrBatchRenderer.beginDrawState();
+        try {
+            flushAfterDeferredNowInner();
+        } finally {
+            if (state != null) state.end();
+        }
+    }
+
+    private void flushAfterDeferredNowInner() {
         deferredFlushPending = false;
         final RetainedTesrGroups hook = pendingDeferredHook;
         pendingDeferredHook = null;

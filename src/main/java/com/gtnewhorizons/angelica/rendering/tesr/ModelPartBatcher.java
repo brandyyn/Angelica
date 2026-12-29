@@ -375,6 +375,15 @@ public final class ModelPartBatcher {
 
     private void flushNow(boolean allowHold) {
         if (!active) return;
+        final var state = TesrBatchRenderer.beginDrawState();
+        try {
+            flushNowInner(allowHold);
+        } finally {
+            if (state != null) state.end();
+        }
+    }
+
+    private void flushNowInner(boolean allowHold) {
         active = false;
         final boolean hold = allowHold && mode == Mode.ENTITIES && !shadow && MinecraftForgeClient.getRenderPass() == 0
             && shaderPipeline != null && shaderPipeline.shouldSeparateEntityDraws();
@@ -415,6 +424,15 @@ public final class ModelPartBatcher {
 
     public void flushEntitiesAfterDeferred() {
         if (!entityTranslucentsHeld) return;
+        final var state = TesrBatchRenderer.beginDrawState();
+        try {
+            flushEntitiesAfterDeferredInner();
+        } finally {
+            if (state != null) state.end();
+        }
+    }
+
+    private void flushEntitiesAfterDeferredInner() {
         entityTranslucentsHeld = false;
         BatchStateGuard.suspend();
         if (Tracy.ENABLED) Tracy.beginZone(Z_ENTITY_DEFERRED);
