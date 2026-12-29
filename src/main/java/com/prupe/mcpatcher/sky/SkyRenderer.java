@@ -9,6 +9,7 @@ import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
+import com.gtnewhorizons.angelica.api.shaders.CelestialDraw;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.World;
 
@@ -90,16 +91,22 @@ public class SkyRenderer {
         }
     }
 
+    private static CelestialDraw celestialDraw;
+
+    public static CelestialDraw setCelestialDraw(CelestialDraw listener) {
+        final var previous = celestialDraw;
+        celestialDraw = listener;
+        return previous;
+    }
+
     public static ResourceLocation setupCelestialObject(ResourceLocation defaultTexture) {
-        if (active) {
-            Layer.clearBlendingMethod();
-            Layer layer = currentWorld.getCelestialObject(defaultTexture);
-            if (layer != null) {
-                layer.setBlendingMethod(rainStrength);
-                return layer.texture;
-            }
-        }
-        return defaultTexture;
+        if (!active) return defaultTexture;
+        Layer.clearBlendingMethod();
+        final Layer layer = currentWorld.getCelestialObject(defaultTexture);
+        if (layer != null) layer.setBlendingMethod(rainStrength);
+        final ResourceLocation texture = layer == null ? defaultTexture : layer.texture;
+        if (celestialDraw != null) celestialDraw.setup(defaultTexture, texture, rainStrength);
+        return texture;
     }
 
     private static WorldEntry getWorldEntry(int worldType) {
