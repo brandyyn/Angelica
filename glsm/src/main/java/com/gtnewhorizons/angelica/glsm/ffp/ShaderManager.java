@@ -31,6 +31,25 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public final class ShaderManager {
 
     private static final ShaderCache cache = new ShaderCache();
+    private static ShaderCache mirror;
+    private static ShaderCache activeCache = cache;
+
+    public static boolean setColorMirror(boolean enabled) {
+        final boolean previous = activeCache != cache;
+        if (enabled != previous) {
+            if (enabled && mirror == null) mirror = new ShaderCache(true);
+            getInstance().invalidateProgram();
+            activeCache = enabled ? mirror : cache;
+        }
+        return previous;
+    }
+
+    public static void releaseColorMirror() {
+        if (mirror == null) return;
+        setColorMirror(false);
+        mirror.deletePrograms();
+        mirror = null;
+    }
     private final Uniforms uniforms = new Uniforms();
 
     @Getter
@@ -176,7 +195,7 @@ public final class ShaderManager {
     private void commitVariant(GLContextState glCtx, long vkPacked, int fkLen) {
         System.arraycopy(currentFKScratch, 0, currentFKPacked, 0, fkLen);
         currentFKLen = fkLen;
-        currentProgram = cache.getOrCreate(vkPacked, currentFKPacked, currentFKLen);
+        currentProgram = activeCache.getOrCreate(vkPacked, currentFKPacked, currentFKLen);
         // Building a variant can invalidate the previous binding and key.
         currentVertexKeyPacked = vkPacked;
         final int programId = currentProgram.getProgramId();

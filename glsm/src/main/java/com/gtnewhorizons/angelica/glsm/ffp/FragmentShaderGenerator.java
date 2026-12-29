@@ -19,6 +19,10 @@ public final class FragmentShaderGenerator {
     }
 
     public static String generate(FragmentKey key) {
+        return generate(key, false);
+    }
+
+    static String generate(FragmentKey key, boolean mirrorColor) {
         final StringBuilder sb = new StringBuilder(2048);
         sb.append("#version 330 core\n\n");
 
@@ -35,7 +39,8 @@ public final class FragmentShaderGenerator {
             sb.append(ShaderLoader.getShaderSource("angelica:combined_glint.frag.glsl"));
             return sb.toString();
         }
-        sb.append("out vec4 fragColor;\n\n");
+        if (mirrorColor) sb.append("layout(location = 0) out vec4 fragColor;\nlayout(location = 1) out vec4 mirrorColor;\n");
+        else sb.append("out vec4 fragColor;\n\n");
         if (key.textureSupersamplingSamples() > 1) {
             sb.append("#define TEXTURE_SUPERSAMPLING_SAMPLES ").append(key.textureSupersamplingSamples()).append('\n');
             sb.append(ShaderLoader.getShaderSource("angelica:texture_supersampling.glsl"));
@@ -54,6 +59,7 @@ public final class FragmentShaderGenerator {
         if (key.depthPeel()) sb.append("  peelTest();\n");
         if (key.coverageDiscard()) sb.append("  coverageTest(color);\n");
         sb.append("  fragColor = color;\n");
+        if (mirrorColor) sb.append("  mirrorColor = color;\n");
         sb.append("}\n");
 
         return sb.toString();

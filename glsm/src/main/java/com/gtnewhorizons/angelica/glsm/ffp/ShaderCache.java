@@ -51,7 +51,20 @@ public class ShaderCache {
 
     @Setter private Path dumpDir = null;
 
+    private final boolean mirrorColor;
+
+    void deletePrograms() {
+        for (final Program program : programs) {
+            if (program != null) com.gtnewhorizons.angelica.glsm.GLStateManager.glDeleteProgram(program.getProgramId());
+        }
+    }
+
     public ShaderCache() {
+        this(false);
+    }
+
+    ShaderCache(boolean mirrorColor) {
+        this.mirrorColor = mirrorColor;
         capacity = INITIAL_CAPACITY;
         keys = new long[capacity * SLOT_STRIDE];
         programs = new Program[capacity];
@@ -108,7 +121,7 @@ public class ShaderCache {
             vertSrc = getOrGenerateVertex(vk);
             fragSrc = findFragSource(fkPacked, fkLen);
             if (fragSrc == null) {
-                fragSrc = FragmentShaderGenerator.generate(fk);
+                fragSrc = FragmentShaderGenerator.generate(fk, mirrorColor);
                 uniqueFragCount++;
             }
             program = Program.create(vk, fk, vertSrc, fragSrc);
