@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.api.tesr.ModelPartBatch;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.AngelicaMod;
@@ -570,17 +571,20 @@ public final class ModelPartBatcher {
 
     public boolean queueSkippedItemGlint(TemplateBuffer template, TesrMaterial material) {
         if (cannotQueueOrRecordGlint() || GLSMTextures.getActiveTextureUnit() != 0 || !activeGroups.canCopyInstances(material) || !MatrixHelper.isIdentity(GLSMTextures.getTextures().getTextureUnitMatrix(0))) return false;
-        final EntityRenderCommands.DrawInputs inputs = glintInputs(ItemGlint.texture(), material, ShaderGlint.NO_TINT, false);
+        final var style = ModelPartBatch.getGlintStyle();
+        final ResourceLocation texture = style == null ? ItemGlint.texture() : style.texture(ItemGlint.texture());
+        final int color = style == null ? VANILLA_GLINT_COLOR : style.colorABGR(VANILLA_GLINT_COLOR);
+        final EntityRenderCommands.DrawInputs inputs = glintInputs(texture, material, ShaderGlint.NO_TINT, false);
         if (shadow) {
             if (material == EntityMaterials.ITEM_GLINT && !ItemGlint.canResetStencil()) return false;
             final EntityRenderCommands.ItemGlint entry = EntityShadowReplay.recordItemGlint(currentModelView(), inputs);
             if (entry == null) return false;
             GLStateManager.requireExitDrawState(false);
-            entry.instance.set(template, GLSMConfig.packedLastBrightness(), VANILLA_GLINT_COLOR, currentOverlay(), currentEntityInfo(0));
+            entry.instance.set(template, GLSMConfig.packedLastBrightness(), color, currentOverlay(), currentEntityInfo(0));
             return true;
         }
-        final RenderLayer layer = layerFor(ItemGlint.texture(), inputs);
-        activeGroups.queueGlintLayers(template, layer, material, currentModelView(), GLSMConfig.packedLastBrightness(), VANILLA_GLINT_COLOR, currentOverlay(), currentEntityInfo(0),
+        final RenderLayer layer = layerFor(texture, inputs);
+        activeGroups.queueGlintLayers(template, layer, material, currentModelView(), GLSMConfig.packedLastBrightness(), color, currentOverlay(), currentEntityInfo(0),
             ItemGlint.firstMatrix(), ItemGlint.secondMatrix());
         parts++;
         glintPassReuses++;
