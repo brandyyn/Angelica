@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.api.terrain;
 
+import com.gtnewhorizons.angelica.rendering.celeritas.CeleritasWorldRenderer;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.shaders.ShaderPacks;
@@ -48,6 +49,30 @@ public final class TerrainRendering {
     private static int terrainReloadCount;
 
     private TerrainRendering() {}
+
+    @FunctionalInterface
+    public interface SectionVisitor {
+        void visit(int sectionX, int sectionY, int sectionZ);
+    }
+
+    /** Visit loaded sections, including those outside the frustum. Do not reload terrain during traversal. */
+    public static void forEachSection(SectionVisitor visitor) {
+        requireRenderThread();
+        final var renderer = CeleritasWorldRenderer.getInstanceOrNull();
+        if (renderer == null || renderer.getRenderSectionManager() == null) return;
+        for (final var section : renderer.getRenderSectionManager().getAllRenderSections()) {
+            visitor.visit(section.getChunkX(), section.getChunkY(), section.getChunkZ());
+        }
+    }
+
+    /** Queue a mesh rebuild. Coordinates are in sections, not blocks. */
+    public static void rebuildSection(int sectionX, int sectionY, int sectionZ, boolean important) {
+        requireRenderThread();
+        final var renderer = CeleritasWorldRenderer.getInstanceOrNull();
+        if (renderer != null && renderer.getRenderSectionManager() != null) {
+            renderer.getRenderSectionManager().scheduleRebuild(sectionX, sectionY, sectionZ, important);
+        }
+    }
 
     /**
      * Uses the pack's terrain program until {@link #endTerrainDraw} instead of the current phase's. The outermost call
