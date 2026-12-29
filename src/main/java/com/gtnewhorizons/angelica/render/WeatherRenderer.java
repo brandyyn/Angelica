@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.render;
 
+import com.gtnewhorizons.angelica.api.weather.WeatherColumnFilter;
 import com.gtnewhorizons.angelica.api.weather.WeatherColumnProvider;
 import com.gtnewhorizons.angelica.api.weather.WeatherColumnSink;
 import com.gtnewhorizons.angelica.compat.dragonapi.DragonAPICompat;
@@ -73,6 +74,15 @@ public final class WeatherRenderer {
     private static final long P_PROVIDER_DRAWS = Tracy.plotHandle("weather.providerDraws");
     private static final long P_PROVIDER_REBUILDS = Tracy.plotHandle("weather.providerRebuilds");
     private static final long P_LEGACY_HANDLER = Tracy.plotHandle("weather.legacyHandler");
+
+    private static WeatherColumnFilter columnFilter;
+
+    public static WeatherColumnFilter setColumnFilter(WeatherColumnFilter filter) {
+        final WeatherColumnFilter previous = columnFilter;
+        columnFilter = filter;
+        builtRadius = -1;
+        return previous;
+    }
 
     private static final WeatherColumns columns = new WeatherColumns();
 
@@ -389,6 +399,7 @@ public final class WeatherRenderer {
 
     private static void writeColumns(WorldClient world, boolean wantRain) {
         final WorldChunkManager chunkManager = world.getWorldChunkManager();
+        final WeatherColumnSink sink = columnFilter == null ? VANILLA : columnFilter.wrap(VANILLA, world, wantRain, partialTicks);
         for (int z = entityBlockZ - radius; z <= entityBlockZ + radius; z++) {
             for (int x = entityBlockX - radius; x <= entityBlockX + radius; x++) {
                 final int slot = columns.slotAt(x, z);
@@ -407,7 +418,7 @@ public final class WeatherRenderer {
                 final int light = columns.lightAtSlot(world, slot, x, z, lightY);
 
                 final float j0 = columns.jitterAtSlot(slot, 0);
-                VANILLA.put(x, z, bottom, top,
+                sink.column(x, z, bottom, top,
                     rain ? 0.0F : j0, rain ? 0.0F : columns.jitterAtSlot(slot, 1),
                     rain ? 0.0F : columns.jitterAtSlot(slot, 2), rain ? 0.0F : columns.jitterAtSlot(slot, 3),
                     rain ? light : snowBrightness(light), rain ? columns.hashAtSlot(slot) : 0,
