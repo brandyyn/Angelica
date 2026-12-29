@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.api.terrain;
 
-import com.gtnewhorizons.angelica.rendering.celeritas.CeleritasWorldRenderer;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.shaders.ShaderPacks;
@@ -9,6 +8,7 @@ import com.gtnewhorizons.angelica.proxy.ClientProxy;
 import com.gtnewhorizons.angelica.rendering.BlockMaterialAttribute;
 import com.gtnewhorizons.angelica.rendering.StateAwareTessellator;
 import com.gtnewhorizons.angelica.rendering.celeritas.BlockRenderLayer;
+import com.gtnewhorizons.angelica.rendering.celeritas.CeleritasWorldRenderer;
 import com.gtnewhorizons.angelica.utils.AnimationsRenderUtils;
 import com.prupe.mcpatcher.mal.block.RenderBlocksUtils;
 import me.jellysquid.mods.sodium.client.gui.options.named.MipmapGeneration;
@@ -49,6 +49,14 @@ public final class TerrainRendering {
     private static int terrainReloadCount;
 
     private TerrainRendering() {}
+
+    /** Changes when sections are added or removed, including swaps that preserve the count. */
+    public static long getSectionRevision() {
+        requireRenderThread();
+        final var renderer = CeleritasWorldRenderer.getInstanceOrNull();
+        if (renderer == null || renderer.getRenderSectionManager() == null) return -1;
+        return renderer.getRenderSectionManager().getSectionRevision();
+    }
 
     @FunctionalInterface
     public interface SectionVisitor {

@@ -47,6 +47,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 public class AngelicaRenderSectionManager extends RenderSectionManager {
+    private long sectionRevision;
     private static final long P_MESH_REGIONS = Tracy.plotHandle("mesh.regions");
     private static final long P_MESH_VISIBLE_CHUNKS = Tracy.plotHandle("mesh.visibleChunks");
     private static final long P_SHADOW_REGIONS = Tracy.plotHandle("shadow.regions");
@@ -113,6 +114,22 @@ public class AngelicaRenderSectionManager extends RenderSectionManager {
     @Override
     protected boolean useRasterOcclusionCulling() {
         return false;
+    }
+
+    @Override
+    public void onSectionAdded(int x, int y, int z) {
+        super.onSectionAdded(x, y, z);
+        sectionRevision++;
+    }
+
+    @Override
+    public void onSectionRemoved(int x, int y, int z) {
+        super.onSectionRemoved(x, y, z);
+        sectionRevision++;
+    }
+
+    public long getSectionRevision() {
+        return sectionRevision;
     }
 
     @Override
