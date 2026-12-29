@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
-import com.gtnewhorizons.angelica.api.tesr.ModelPartBatch;
+import com.gtnewhorizons.angelica.api.tesr.ItemGlintStyle;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.AngelicaMod;
@@ -569,9 +569,17 @@ public final class ModelPartBatcher {
         return true;
     }
 
+    private static ItemGlintStyle glintStyle;
+
+    public static ItemGlintStyle setGlintStyle(ItemGlintStyle style) {
+        final var previous = glintStyle;
+        glintStyle = style;
+        return previous;
+    }
+
     public boolean queueSkippedItemGlint(TemplateBuffer template, TesrMaterial material) {
         if (cannotQueueOrRecordGlint() || GLSMTextures.getActiveTextureUnit() != 0 || !activeGroups.canCopyInstances(material) || !MatrixHelper.isIdentity(GLSMTextures.getTextures().getTextureUnitMatrix(0))) return false;
-        final var style = ModelPartBatch.getGlintStyle();
+        final var style = glintStyle;
         final ResourceLocation texture = style == null ? ItemGlint.texture() : style.texture(ItemGlint.texture());
         final int color = style == null ? VANILLA_GLINT_COLOR : style.colorABGR(VANILLA_GLINT_COLOR);
         final EntityRenderCommands.DrawInputs inputs = glintInputs(texture, material, ShaderGlint.NO_TINT, false);
