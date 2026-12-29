@@ -18,7 +18,19 @@ public class RenderStars {
         GLSMDraws.glEndList();
     }
 
+    private static Runnable renderer;
+
+    public static Runnable setRenderer(Runnable replacement) {
+        final var previous = renderer;
+        renderer = replacement;
+        return previous;
+    }
+
     public static void renderStars() {
+        if (renderer != null) {
+            renderer.run();
+            return;
+        }
         final int totalStars = (int)Settings.TOTAL_STARS.option.getStore();
         if(totalStars <= 0) {
             return;
