@@ -3,7 +3,7 @@ package net.coderbot.iris.samplers;
 import com.google.common.collect.ImmutableSet;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.image.ImageHolder;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
@@ -22,6 +22,8 @@ public class IrisImages {
 
 			if (!images.hasImage(name)) continue;
 
+			final InternalTextureFormat internalFormat = renderTargets.getOrCreate(i).getInternalFormat();
+
 			// Note: image bindings *are* impacted by buffer flips.
 			final IntSupplier textureID = () -> {
 				final ImmutableSet<Integer> flippedBuffers = flipped.get();
@@ -33,8 +35,6 @@ public class IrisImages {
 					return target.getMainTexture();
 				}
 			};
-
-			final InternalTextureFormat internalFormat = renderTargets.get(i).getInternalFormat();
 
 			images.addTextureImage(textureID, internalFormat, name);
 		}

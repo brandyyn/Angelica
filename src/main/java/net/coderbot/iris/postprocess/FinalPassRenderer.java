@@ -2,11 +2,17 @@ package net.coderbot.iris.postprocess;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.features.FeatureFlags;
+import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.program.ComputeProgram;
@@ -15,6 +21,7 @@ import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
@@ -36,13 +43,14 @@ import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
+import net.minecraft.profiler.Profiler;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 
 import java.util.Map;
 import java.util.Objects;
@@ -65,10 +73,16 @@ public class FinalPassRenderer {
 	private final FrameUpdateNotifier updateNotifier;
 	private final CenterDepthSampler centerDepthSampler;
 	private final Object2ObjectMap<String, TextureAccess> customTextureIds;
+	@Nullable private final ShaderStorageBufferHolder ssboHolder;
     private final CustomUniforms customUniforms;
 	@Nullable private final Set<GlImage> customImages;
 	@Nullable private final Object2ObjectMap<String, TextureAccess> irisCustomTextures;
 	@Nullable private final WorldRenderingPipeline pipeline;
+	private int samplerUsage;
+
+	public int getSamplerUsage() {
+		return samplerUsage;
+	}
 
 	public FinalPassRenderer(ProgramSet pack, RenderTargets renderTargets, TextureAccess noiseTexture,
 							 FrameUpdateNotifier updateNotifier, ImmutableSet<Integer> flippedBuffers,
@@ -77,13 +91,14 @@ public class FinalPassRenderer {
 							 Object2ObjectMap<String, TextureAccess> customTextureIds,
 							 ImmutableSet<Integer> flippedAtLeastOnce, CustomUniforms customUniforms,
 							 CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture) {
-		this(pack, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null), flippedBuffers, flippedAtLeastOnce, precomputedTransformFuture, "final");
+		this(pack, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null, null), flippedBuffers, flippedAtLeastOnce, precomputedTransformFuture, "final");
 	}
 
 	public FinalPassRenderer(ProgramSet pack, ProgramBuildContext context, ImmutableSet<Integer> flippedBuffers, ImmutableSet<Integer> flippedAtLeastOnce, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
 		this.updateNotifier = context.updateNotifier();
 		this.centerDepthSampler = context.centerDepthSampler();
 		this.customTextureIds = context.customTextureIds();
+		this.ssboHolder = context.ssboHolder();
 
 		this.noiseTexture = context.noiseTexture();
 		this.renderTargets = context.renderTargets();
@@ -95,7 +110,7 @@ public class FinalPassRenderer {
 			final Pass pass = new Pass();
 			final ProgramDirectives directives = source.getDirectives();
 
-			final Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFuture, stageName);
+			final Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFuture);
 			pass.program = createProgramFromTransformed(source, transformed, flippedBuffers, flippedAtLeastOnce, context.shadowTargetsSupplier());
 			pass.computes = createComputes(pack.getFinalCompute(), flippedBuffers, flippedAtLeastOnce, context.shadowTargetsSupplier());
 			pass.stageReadsFromAlt = flippedBuffers;
@@ -103,6 +118,10 @@ public class FinalPassRenderer {
 
 			return pass;
 		}).orElse(null);
+
+		if (Tracy.ENABLED && finalPass != null) {
+			Tracy.message("passGraph final/" + stageName + " mipmapped=" + finalPass.mipmappedBuffers + " readsAlt=" + finalPass.stageReadsFromAlt);
+		}
 
 		final IntList buffersToBeCleared = pack.getPackDirectives().getRenderTargetDirectives().getBuffersToBeCleared();
 
@@ -117,37 +136,36 @@ public class FinalPassRenderer {
 		this.lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
 		this.colorHolder.addColorAttachment(0, lastColorTextureId);
 
-		// TODO: We don't actually fully swap the content, we merely copy it from alt to main
-		// This works for the most part, but it's not perfect. A better approach would be creating secondary
-		// framebuffers for every other frame, but that would be a lot more complex...
-
 		final ImmutableList.Builder<SwapPass> swapPasses = ImmutableList.builder();
+		final boolean parityFlip = renderTargets.getParityState() != null && renderTargets.getParityState().isEnabled();
 
-		flippedBuffers.forEach((i) -> {
-			final int target = i;
+		if (!parityFlip) {
+			flippedBuffers.forEach((i) -> {
+				final int target = i;
 
-			if (buffersToBeCleared.contains(target)) {
-				return;
-			}
+				if (buffersToBeCleared.contains(target)) {
+					return;
+				}
 
-			final SwapPass swap = new SwapPass();
-			final RenderTarget target1 = renderTargets.get(target);
-			swap.target = target;
-			swap.width = target1.getWidth();
-			swap.height = target1.getHeight();
-			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
-			swap.from = renderTargets.createColorFramebuffer(ImmutableSet.of(), new int[] {target});
-			swap.targetTexture = renderTargets.get(target).getMainTexture();
+				final SwapPass swap = new SwapPass();
+				final RenderTarget target1 = renderTargets.getOrCreate(target);
+				swap.target = target;
+				swap.width = target1.getWidth();
+				swap.height = target1.getHeight();
+				// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
+				swap.from = renderTargets.createColorFramebuffer(ImmutableSet.of(), new int[] {target});
+				swap.targetTexture = renderTargets.get(target).getMainTexture();
 
-			swapPasses.add(swap);
-		});
+				swapPasses.add(swap);
+			});
+		}
 
 		this.swapPasses = swapPasses.build();
 
-		OpenGlHelper.func_153171_g/*glBindFramebuffer*/(GL30.GL_READ_FRAMEBUFFER, 0);
+		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
 	}
 
-	private static Map<PatchShaderType, String> getTransformed(ProgramSource source, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
+	private Map<PatchShaderType, String> getTransformed(ProgramSource source, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture) {
 		if (precomputedTransformFuture != null) {
 			try {
 				final Map<PatchShaderType, String> result = precomputedTransformFuture.join();
@@ -155,10 +173,17 @@ public class FinalPassRenderer {
 					return result;
 				}
 			} catch (CompletionException e) {
-				throw new RuntimeException("Shader transformation failed for '" + source.getName() + "' in stage '" + stageName + "'", e.getCause() != null ? e.getCause() : e);
+				throw new ShaderCompileException(source.getName(), e);
 			}
 		}
-		return TransformPatcher.patchComposite(source.getVertexSource().orElseThrow(NullPointerException::new), source.getGeometrySource().orElse(null), source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElseThrow(NullPointerException::new));
+		return TransformPatcher.patchComposite(
+			source.getVertexSource().orElseThrow(NullPointerException::new),
+			source.getGeometrySource().orElse(null),
+			source.getTessControlSource().orElse(null),
+			source.getTessEvalSource().orElse(null),
+			source.getFragmentSource().orElseThrow(NullPointerException::new),
+			TextureStage.COMPOSITE_AND_FINAL,
+			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
 	private static final class Pass {
@@ -181,9 +206,9 @@ public class FinalPassRenderer {
 	}
 
 	public void renderFinalPass() {
-        GLStateManager.disableBlend();
-        GLStateManager.disableAlphaTest();
-        GLStateManager.glDepthMask(false);
+        GLSMBlend.disableBlend();
+        GLSMDepthStencilAlpha.disableAlphaTest();
+        GLSMDepthStencilAlpha.glDepthMask(false);
 
         final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
 		final int baseWidth = main.framebufferWidth;
@@ -208,6 +233,8 @@ public class FinalPassRenderer {
 			colorHolder.addColorAttachment(0, lastColorTextureId);
 		}
 
+		final Profiler profiler = Minecraft.getMinecraft().mcProfiler;
+		profiler.startSection("iris_final_program");
 		if (this.finalPass != null) {
 			// If there is a final pass, we use the shader-based full screen quad rendering pathway instead of just copying the color buffer.
 
@@ -215,21 +242,29 @@ public class FinalPassRenderer {
 
 			FullScreenQuadRenderer.INSTANCE.begin();
 
+			boolean ranCompute = false;
 			for (ComputeProgram computeProgram : finalPass.computes) {
 				if (computeProgram != null) {
+					ranCompute = true;
                     computeProgram.use();
                     this.customUniforms.push(computeProgram);
 					computeProgram.dispatch(baseWidth, baseHeight);
 				}
 			}
 
-			RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+			RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+
+			if (ranCompute) {
+				renderTargets.markAllDirty();
+			}
 
 			if (!finalPass.mipmappedBuffers.isEmpty()) {
-				GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+				GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
+				final ImmutableSet<Integer> readsFromAlt = renderTargets.parityResolve(finalPass.stageReadsFromAlt);
 				for (int index : finalPass.mipmappedBuffers) {
-					setupMipmapping(renderTargets.get(index), finalPass.stageReadsFromAlt.contains(index));
+					final RenderTarget target = renderTargets.get(index);
+					if (target != null) target.setupMipmapping(readsFromAlt.contains(index));
 				}
 			}
 
@@ -256,14 +291,17 @@ public class FinalPassRenderer {
 
 			RenderSystem.copyTexSubImage2D(main.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, baseWidth, baseHeight);
 		}
+		profiler.endSection();
 
-		GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
 		for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
 			// Reset mipmapping states at the end of the frame.
 			resetRenderTarget(renderTargets.get(i));
 		}
 
+		profiler.startSection("iris_final_swaps");
+		if (Tracy.ENABLED) Tracy.zoneValue(swapPasses.size());
 		for (SwapPass swapPass : swapPasses) {
 			// NB: We need to use bind(), not bindAsReadBuffer()... Previously we used bindAsReadBuffer() here which
 			//     broke TAA on many packs and on many drivers.
@@ -275,25 +313,27 @@ public class FinalPassRenderer {
 			// Also note that RenderTargets already calls readBuffer(0) for us.
 			swapPass.from.bind();
 
-			GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, swapPass.targetTexture);
-            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, swapPass.width, swapPass.height);
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, swapPass.targetTexture);
+            GLSMTextures.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, swapPass.width, swapPass.height);
 		}
+		profiler.endSection();
 
 		// Make sure to reset the viewport to how it was before... Otherwise weird issues could occur.
 		// Also bind the "main" framebuffer if it isn't already bound.
         main.bindFramebuffer(true);
 		ProgramUniforms.clearActiveUniforms();
 		ProgramSamplers.clearActiveSamplers();
-		GLStateManager.glUseProgram(0);
+		GLSMPrograms.glUseProgram(0);
 
-		for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
+		final int maxUnit = Math.min(SamplerLimits.get().getMaxTextureUnits() - 1, GLSMTextures.getMaxBoundTextureUnit());
+		for (int i = 0; i <= maxUnit; i++) {
 			// Unbind all textures that we may have used.
 			// NB: This is necessary for shader pack reloading to work properly
-			GLStateManager.glActiveTexture(GL13.GL_TEXTURE0 + i);
-			GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}
 
-		GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
 
 	public void recalculateSwapPassSize() {
@@ -309,31 +349,9 @@ public class FinalPassRenderer {
 		}
 	}
 
-	private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-		final int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
+	private static void resetRenderTarget(@Nullable RenderTarget target) {
+		if (target == null) return;
 
-		// TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-		// (since the last mipmap was generated)
-		//
-		// NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-		// behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-		// program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-		// sampling mode is always reset between frames, so this only persists after the first program to use
-		// mipmapping on this buffer.
-		//
-		// Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-		// unlikely that this issue occurs in practice with most shader packs.
-		RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-
-		int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
-		if (target.getInternalFormat().getPixelFormat().isInteger()) {
-			filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
-		}
-
-		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-	}
-
-	private static void resetRenderTarget(RenderTarget target) {
 		// Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
 		// elsewhere.
 		int filter = GL11.GL_LINEAR;
@@ -344,7 +362,7 @@ public class FinalPassRenderer {
 		RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 		RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 
-		GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+		GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 	}
 
 	// TODO: Don't just copy this from DeferredWorldRenderingPipeline
@@ -374,21 +392,21 @@ public class FinalPassRenderer {
 		final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
 
 		CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
+		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> renderTargets.parityResolve(flipped), renderTargets, true, pipeline);
 		// Bind custom images as samplers BEFORE render target images
 		IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
 		// Bind custom textures (PNG files from shader pack)
 		IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
 
-		IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
+		IrisImages.addRenderTargetImages(builder, () -> renderTargets.parityResolve(flipped), renderTargets);
 		// Bind custom images as image units AFTER render target images
 		IrisImages.addCustomImages(builder, customImages);
 
 		IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-		IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
+		samplerUsage |= IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
 
 		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+			samplerUsage |= IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
 			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 		}
 
@@ -427,18 +445,18 @@ public class FinalPassRenderer {
                 customUniforms.assignTo(builder);
 
 				CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-				IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
+				IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> renderTargets.parityResolve(flipped), renderTargets, true, pipeline);
 				IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
 				IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
 
-				IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
+				IrisImages.addRenderTargetImages(builder, () -> renderTargets.parityResolve(flipped), renderTargets);
 				IrisImages.addCustomImages(builder, customImages);
 
 				IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-				IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
+				samplerUsage |= IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
 
 				if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-					IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+					samplerUsage |= IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
 					IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 				}
 
@@ -449,7 +467,7 @@ public class FinalPassRenderer {
 
                 this.customUniforms.mapholderToPass(builder, programs[i]);
 
-				programs[i].setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
+				programs[i].setWorkGroupInfo(source, ssboHolder);
 			}
 		}
 

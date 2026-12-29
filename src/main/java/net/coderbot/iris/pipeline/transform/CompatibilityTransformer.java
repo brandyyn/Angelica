@@ -1,8 +1,9 @@
 package net.coderbot.iris.pipeline.transform;
 
-import net.coderbot.iris.gl.shader.ShaderType;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.antlr.v4.runtime.tree.ParseTree;
+import org.taumc.glsl.ShaderPrinter;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
@@ -109,7 +110,8 @@ public class CompatibilityTransformer {
                             continue;
                         }
 
-                        prevTransformer.makeOutDeclaration(inDec.get(in), in);
+                        prevTransformer.variable = null;
+                        prevTransformer.injectVariable(outDeclaration(inDec.get(in), in));
 
                         if (!prevTransformer.hasAssigment(in)) {
                             prevTransformer.initialize(inDec.get(in), in);
@@ -126,11 +128,47 @@ public class CompatibilityTransformer {
                             if (!prevTransformer.hasAssigment(in)) {
                                 prevTransformer.initialize(inDec.get(in), in);
                             }
+                        } else {
+                            int outComp = vecComponents(outType.getText());
+                            int inComp = vecComponents(inType.getText());
+                            if (outComp < 0 || inComp < 0) {
+                                continue;
+                            }
+
+                            String temp = "iris_template_" + in;
+                            prevTransformer.rename(in, temp);
+                            prevTransformer.variable = null;
+                            prevTransformer.injectVariable(outDeclaration(inDec.get(in), in));
+                            String cast = outComp < inComp
+                                ? in + " = " + inType.getText() + "(" + temp + ", vec4(0));"
+                                : in + " = " + inType.getText() + "(" + temp + ");";
+                            prevTransformer.appendMain(cast);
                         }
                     }
                 }
             }
             prevType = type;
         }
+    }
+
+    private static String outDeclaration(GLSLParser.Single_declarationContext in, String name) {
+        final GLSLParser.Fully_specified_typeContext type = in.fully_specified_type();
+        final StringBuilder out = new StringBuilder();
+        if (type.type_qualifier() != null) {
+            for (GLSLParser.Single_type_qualifierContext part : type.type_qualifier().single_type_qualifier()) {
+                final GLSLParser.Storage_qualifierContext storage = part.storage_qualifier();
+                out.append(storage != null && storage.IN() != null ? "out" : ShaderPrinter.getFormattedShader(part)).append(' ');
+            }
+        }
+        return out.append(ShaderPrinter.getFormattedShader(type.type_specifier())).append(' ').append(name).append(';').toString();
+    }
+
+    private static int vecComponents(String type) {
+        return switch (type) {
+            case "vec2" -> 2;
+            case "vec3" -> 3;
+            case "vec4" -> 4;
+            default -> -1;
+        };
     }
 }

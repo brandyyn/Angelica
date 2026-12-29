@@ -9,6 +9,12 @@ import net.minecraft.util.ResourceLocation;
 
 import org.lwjgl.opengl.GL11;
 
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.prupe.mcpatcher.mal.resource.BlendMethod;
 import com.prupe.mcpatcher.mal.resource.PropertiesFile;
 import com.prupe.mcpatcher.mal.resource.TexturePackAPI;
@@ -33,42 +39,45 @@ final class Enchantment extends OverrideBase {
     private float armorScaleY;
 
     static void beginOuter2D() {
-        GL11.glEnable(GL11.GL_ALPHA_TEST);
-        GL11.glAlphaFunc(GL11.GL_GREATER, 0.01f);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_EQUAL);
-        GL11.glDepthMask(false);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMEnable.glEnable(GL11.GL_ALPHA_TEST);
+        GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.01f);
+        GLSMEnable.glEnable(GL11.GL_BLEND);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_EQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(false);
+        GLSMEnable.glDisable(GL11.GL_LIGHTING);
+        GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
     }
 
     static void endOuter2D() {
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        GL11.glDisable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_LEQUAL);
-        GL11.glDepthMask(true);
-        GL11.glEnable(GL11.GL_LIGHTING);
-        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GLSMEnable.glDisable(GL11.GL_BLEND);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        GLSMEnable.glEnable(GL11.GL_LIGHTING);
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
     }
 
     static void beginOuter3D() {
-        GL11.glEnable(GL11.GL_ALPHA_TEST);
-        GL11.glAlphaFunc(GL11.GL_GREATER, 0.01f);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_EQUAL);
-        lightingWasEnabled = GL11.glGetBoolean(GL11.GL_LIGHTING);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMEnable.glEnable(GL11.GL_ALPHA_TEST);
+        GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.01f);
+        GLSMEnable.glEnable(GL11.GL_BLEND);
+        lightingWasEnabled = GLSMQueries.glGetBoolean(GL11.GL_LIGHTING);
+        GLSMEnable.glDisable(GL11.GL_LIGHTING);
+        GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMDepthStencilAlpha.glStencilFunc(GL11.GL_EQUAL, 1, 0xFF);
+        GLSMDepthStencilAlpha.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
     }
 
     static void endOuter3D() {
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        GL11.glDisable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_LEQUAL);
+        GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GLSMEnable.glDisable(GL11.GL_BLEND);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        GLSMEnable.glDisable(GL11.GL_STENCIL_TEST);
         if (lightingWasEnabled) {
-            GL11.glEnable(GL11.GL_LIGHTING);
+            GLSMEnable.glEnable(GL11.GL_LIGHTING);
         }
-        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
     }
 
     Enchantment(PropertiesFile properties) {
@@ -138,6 +147,17 @@ final class Enchantment extends OverrideBase {
             return;
         }
         begin(intensity);
+
+        // Depth pre-pass
+        GLSMBlend.glColorMask(false, false, false, false);
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+        ItemRenderer.renderItemIn2D(Tessellator.instance, 1.0f, 0.0f, 0.0f, 1.0f, width, height, ITEM_2D_THICKNESS);
+
+        // Color pass
+        GLSMBlend.glColorMask(true, true, true, true);
+        GLSMDepthStencilAlpha.glDepthMask(false);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_EQUAL);
         ItemRenderer.renderItemIn2D(Tessellator.instance, 1.0f, 0.0f, 0.0f, 1.0f, width, height, ITEM_2D_THICKNESS);
         end();
     }
@@ -161,46 +181,46 @@ final class Enchantment extends OverrideBase {
     }
 
     void beginArmor(float intensity) {
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_EQUAL);
-        GL11.glDepthMask(false);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMEnable.glEnable(GL11.GL_BLEND);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_EQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(false);
+        GLSMEnable.glDisable(GL11.GL_LIGHTING);
+        GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
         begin(intensity);
         if (!armorScaleSet) {
             setArmorScale();
         }
-        GL11.glScalef(armorScaleX, armorScaleY, 1.0f);
-        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMMatrices.glScalef(armorScaleX, armorScaleY, 1.0f);
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
     }
 
     void endArmor() {
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        GL11.glDisable(GL11.GL_BLEND);
-        GL11.glDepthFunc(GL11.GL_LEQUAL);
-        GL11.glDepthMask(true);
-        GL11.glEnable(GL11.GL_LIGHTING);
-        GL11.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GLSMEnable.glDisable(GL11.GL_BLEND);
+        GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        GLSMEnable.glEnable(GL11.GL_LIGHTING);
+        GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
         end();
-        GL11.glLoadIdentity();
-        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GLSMMatrices.glLoadIdentity();
+        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
     }
 
     void begin(float intensity) {
         blendMethod.applyBlending();
         blendMethod.applyDepthFunc();
         blendMethod.applyFade(intensity);
-        GL11.glPushMatrix();
+        GLSMMatrices.glPushMatrix();
         if (speed != 0.0) {
             double offset = ((double) System.currentTimeMillis() * speed) / 3000.0;
             offset -= Math.floor(offset);
-            GL11.glTranslatef((float) offset * 8.0f, 0.0f, 0.0f);
+            GLSMMatrices.glTranslatef((float) offset * 8.0f, 0.0f, 0.0f);
         }
-        GL11.glRotatef(rotation, 0.0f, 0.0f, 1.0f);
+        GLSMMatrices.glRotatef(rotation, 0.0f, 0.0f, 1.0f);
     }
 
     void end() {
-        GL11.glPopMatrix();
+        GLSMMatrices.glPopMatrix();
     }
 
     private void setArmorScale() {

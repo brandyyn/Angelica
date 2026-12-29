@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 
 public class FloatUniform extends Uniform {
+	private final Runnable updateListener = uploadWhileBound(this::updateValue);
 	private float cachedValue;
 	private final FloatSupplier value;
 
@@ -23,15 +24,16 @@ public class FloatUniform extends Uniform {
 		updateValue();
 
 		if (notifier != null) {
-			notifier.setListener(this::updateValue);
+			notifier.setListener(updateListener);
 		}
 	}
 
 	private void updateValue() {
 		float newValue = value.getAsFloat();
 
-		if (cachedValue != newValue) {
+		if (dirty || cachedValue != newValue) {
 			cachedValue = newValue;
+			dirty = false;
 			RenderSystem.uniform1f(location, newValue);
 		}
 	}

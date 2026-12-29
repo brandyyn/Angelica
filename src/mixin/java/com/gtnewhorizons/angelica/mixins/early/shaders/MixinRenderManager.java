@@ -1,15 +1,16 @@
 package com.gtnewhorizons.angelica.mixins.early.shaders;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import net.coderbot.iris.uniforms.CapturedRenderingState;
+import com.gtnewhorizons.angelica.experimental.surround.Surround;
+import com.gtnewhorizons.angelica.rendering.EntityRenderScope;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrAttribution;
+import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.uniforms.EntityIdHelper;
-import net.coderbot.iris.uniforms.ItemIdManager;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * Mixin to handle entity ID and item ID for entities rendered through renderEntityWithPosYaw and renderEntityStatic.
@@ -19,15 +20,35 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(RenderManager.class)
 public class MixinRenderManager {
 
-    @WrapOperation(
+    @Redirect(
+        method = "func_147939_a",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/entity/Render;doRenderShadowAndFire(Lnet/minecraft/entity/Entity;DDDFF)V")
+    )
+    private void iris$wrapShadowAndFire(Render render, Entity entity, double x, double y, double z, float entityYaw, float partialTicks) {
+        final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(null);
+
+        try {
+            render.doRenderShadowAndFire(entity, x, y, z, entityYaw, partialTicks);
+        } finally {
+            GbufferPrograms.endTranslucencyDeclaration(previous);
+        }
+    }
+
+    @Surround(
         method = "func_147939_a",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/entity/Render;doRender(Lnet/minecraft/entity/Entity;DDDFF)V")
     )
-    private void iris$wrapDoRender(Render render, Entity entity, double x, double y, double z, float entityYaw, float partialTicks, Operation<Void> original) {
-        int entityId = EntityIdHelper.getEntityId(entity);
-        CapturedRenderingState.INSTANCE.setCurrentEntity(entityId);
-        ItemIdManager.resetItemId();
-        original.call(render, entity, x, y, z, entityYaw, partialTicks);
-        CapturedRenderingState.INSTANCE.setCurrentEntity(-1);
+    private void iris$wrapDoRender(Render render, Entity entity) {
+        @Surround.Carry
+        Class<?> prevRenderable = TesrAttribution.currentRenderable;
+        @Surround.Carry("lightning")
+        boolean lightning = EntityIdHelper.isLightningBolt(entity);
+        @Surround.Carry("nested")
+        boolean nested = EntityRenderScope.begin(entity, lightning);
+    }
+
+    @Surround.Finally
+    private void iris$restoreDoRender(@Surround.Carry Class<?> prevRenderable, @Surround.Carry("lightning") boolean lightning, @Surround.Carry("nested") boolean nested) {
+        EntityRenderScope.end(prevRenderable, lightning, nested);
     }
 }

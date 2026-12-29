@@ -1,6 +1,9 @@
 package me.jellysquid.mods.sodium.client.gui.options.control;
 
+import me.jellysquid.mods.sodium.client.gui.FrameRateOptions;
 import net.minecraft.client.resources.I18n;
+
+import java.util.Locale;
 
 public interface ControlValueFormatter {
     static ControlValueFormatter guiScale() {
@@ -8,7 +11,7 @@ public interface ControlValueFormatter {
     }
 
     static ControlValueFormatter fpsLimit() {
-        return (v) -> (v == 260) ? I18n.format("options.framerateLimit.max") : I18n.format("options.framerate", v);
+        return (v) -> (v == FrameRateOptions.MAX_FRAMERATE) ? I18n.format("options.framerateLimit.max") : I18n.format("options.framerate", v);
     }
     static ControlValueFormatter droppedItemLimitLimit() {
         return (v) -> (v == 2048) ? I18n.format("options.droppedItems.max") : I18n.format("options.droppedItems", v);
@@ -36,6 +39,14 @@ public interface ControlValueFormatter {
         return (v) -> v + "x";
     }
 
+    static ControlValueFormatter seconds() {
+        return (v) -> v + "s";
+    }
+
+    static ControlValueFormatter milliseconds() {
+        return (v) -> v + "ms";
+    }
+
     static ControlValueFormatter quantity(String name) {
         return (v) -> I18n.format(name, v);
     }
@@ -46,5 +57,15 @@ public interface ControlValueFormatter {
 
     static ControlValueFormatter number() {
         return String::valueOf;
+    }
+
+    static ControlValueFormatter shadowGraphAngleDelta() {
+        return (v) -> v == 0
+            ? I18n.format("options.angelica.shadowGraphAngleDelta.always")
+            : String.format(Locale.ROOT, "%.3f°", v * 0.001f);
+    }
+
+    static ControlValueFormatter shadowGraphHorizonScale() {
+        return (v) -> v == 100 ? I18n.format("options.angelica.shadowGraphHorizonScale.off") : v + "%";
     }
 }

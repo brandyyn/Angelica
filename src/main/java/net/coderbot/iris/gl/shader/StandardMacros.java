@@ -4,22 +4,28 @@ import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.Tags;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import cpw.mods.fml.common.Loader;
+import jss.notfine.config.MCPatcherForgeConfig;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
+import net.coderbot.iris.shaderpack.IrisLimits;
 import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
-import net.minecraft.world.biome.BiomeGenBase;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.LWJGLUtil;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,8 +36,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class StandardMacros {
-	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
-
 	private static void define(List<StringPair> defines, String key) {
 		defines.add(new StringPair(key, ""));
 	}
@@ -40,21 +44,24 @@ public class StandardMacros {
 		defines.add(new StringPair(key, value));
 	}
 
+    private static final Pattern ANGELICA_VERSION_PATTERN = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)(?:-(?:alpha|beta|pre|rc)(\\d{1,3}))?");
+
     private static String makeAngelicaVersion()
     {
-        String[] parts = Tags.VERSION.split("[.-]");
-        int major = Integer.parseInt(parts[0]);
-        int minor = Integer.parseInt(parts[1]);
-        int patch = Integer.parseInt(parts[2]);
-        int sub = 0;
+        return formatAngelicaVersion(Tags.VERSION);
+    }
 
-        // Handle optional prerelease (like beta62)
-        if (parts.length > 3) {
-            String pre = parts[3];
-            String num = pre.replaceAll("\\D+", ""); // remove all non-digits
-            if (!num.isEmpty())
-                sub = Integer.parseInt(num);
+    static String formatAngelicaVersion(String raw)
+    {
+        final Matcher matcher = ANGELICA_VERSION_PATTERN.matcher(raw);
+        if (!matcher.find()) {
+            Iris.logger.warn("Could not parse Angelica version \"{}\"; defining ANGELICA_VERSION as 99999999", raw);
+            return "99999999";
         }
+        final int major = Integer.parseInt(matcher.group(1));
+        final int minor = Integer.parseInt(matcher.group(2));
+        final int patch = Integer.parseInt(matcher.group(3));
+        final int sub = matcher.group(4) == null ? 0 : Integer.parseInt(matcher.group(4));
         return String.format("%d%02d%02d%03d", major, minor, patch, sub);
     }
 
@@ -62,8 +69,9 @@ public class StandardMacros {
 		ArrayList<StringPair> standardDefines = new ArrayList<>();
 
 		define(standardDefines, "MC_VERSION", getMcVersion());
+		define(standardDefines, "MC_MIPMAP_LEVEL", String.valueOf(Minecraft.getMinecraft().gameSettings.mipmapLevels));
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
-		define(standardDefines, "MC_GLSL_VERSION", getGlVersion(GL20.GL_SHADING_LANGUAGE_VERSION));
+		define(standardDefines, "MC_GLSL_VERSION", String.valueOf(RenderSystem.getMaxGlslVersion()));
 		define(standardDefines, getOsString());
 		define(standardDefines, getVendor());
 		define(standardDefines, getRenderer());
@@ -76,10 +84,47 @@ public class StandardMacros {
 		define(standardDefines, "MC_SPECULAR_MAP");
 		define(standardDefines, "MC_RENDER_QUALITY", "1.0");
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
-        define(standardDefines, "IS_ANGELICA");
-        if (AngelicaConfig.defineIsIris) {
-            define(standardDefines, "IS_IRIS");
-        }
+		define(standardDefines, "IS_ANGELICA");
+		if (AngelicaConfig.defineIsIris) {
+			define(standardDefines, "IS_IRIS");
+			define(standardDefines, "IRIS_VERSION", "11005");
+			define(standardDefines, "IRIS_HAS_TRANSLUCENCY_SORTING");
+			define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
+			if (AngelicaConfig.enableMCPatcherForgeFeatures && MCPatcherForgeConfig.ConnectedTextures.enabled && MCPatcherForgeConfig.ConnectedTextures.standard) {
+				define(standardDefines, "IRIS_HAS_CONNECTED_TEXTURES");
+			}
+			define(standardDefines, "MAX_COLOR_BUFFERS", String.valueOf(IrisLimits.MAX_COLOR_BUFFERS));
+		}
+		for (String macro : RenderSystem.shaderPackMacros()) {
+			define(standardDefines, macro);
+		}
+
+		if (DHCompat.hasRenderingEnabled()) {
+			define(standardDefines, "DISTANT_HORIZONS");
+			define(standardDefines, "DISTANT_HORIZONS_TEXTURES");
+		}
+
+		if (Iris.getIrisConfig().shouldAllowUnknownShaders()) {
+			define(standardDefines, "ALLOWS_UNKNOWN_SHADERS");
+		}
+
+		define(standardDefines, "DH_BLOCK_UNKNOWN", String.valueOf(0));
+		define(standardDefines, "DH_BLOCK_LEAVES", String.valueOf(1));
+		define(standardDefines, "DH_BLOCK_STONE", String.valueOf(2));
+		define(standardDefines, "DH_BLOCK_WOOD", String.valueOf(3));
+		define(standardDefines, "DH_BLOCK_METAL", String.valueOf(4));
+		define(standardDefines, "DH_BLOCK_DIRT", String.valueOf(5));
+		define(standardDefines, "DH_BLOCK_LAVA", String.valueOf(6));
+		define(standardDefines, "DH_BLOCK_DEEPSLATE", String.valueOf(7));
+		define(standardDefines, "DH_BLOCK_SNOW", String.valueOf(8));
+		define(standardDefines, "DH_BLOCK_SAND", String.valueOf(9));
+		define(standardDefines, "DH_BLOCK_TERRACOTTA", String.valueOf(10));
+		define(standardDefines, "DH_BLOCK_NETHER_STONE", String.valueOf(11));
+		define(standardDefines, "DH_BLOCK_WATER", String.valueOf(12));
+		define(standardDefines, "DH_BLOCK_GRASS", String.valueOf(13));
+		define(standardDefines, "DH_BLOCK_AIR", String.valueOf(14));
+		define(standardDefines, "DH_BLOCK_ILLUMINATED", String.valueOf(15));
+
         define(standardDefines, "ANGELICA_VERSION", makeAngelicaVersion());
 		define(standardDefines, "MC_HAND_DEPTH", Float.toString(HandRenderer.DEPTH));
 
@@ -98,6 +143,11 @@ public class StandardMacros {
 
 		getBiomeCategoryDefines().forEach((category, ordinal) -> define(standardDefines, category, ordinal));
 		getVanillaBiomeDefines().forEach((biome, id) -> define(standardDefines, biome, id));
+
+		// rain type constants
+		define(standardDefines, "PPT_NONE", "0");
+		define(standardDefines, "PPT_RAIN", "1");
+		define(standardDefines, "PPT_SNOW", "2");
 
 		return ImmutableList.copyOf(standardDefines);
 	}
@@ -146,44 +196,7 @@ public class StandardMacros {
 	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L705-L707">Optifine Doc for GLSL Version</a>
 	 */
 	public static String getGlVersion(int name) {
-		final String info = GL11.glGetString(name);
-
-		Matcher matcher = SEMVER_PATTERN.matcher(Objects.requireNonNull(info));
-
-		if (!matcher.matches()) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		String major = group(matcher, "major");
-		String minor = group(matcher, "minor");
-		String bugfix = group(matcher, "bugfix");
-
-		if (bugfix == null) {
-			// if bugfix is not there, it is 0
-			bugfix = "0";
-		}
-
-		if (major == null || minor == null) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		return major + minor + bugfix;
-	}
-
-	/**
-	 * Expanded version of {@link Matcher#group(String)} that does not throw an exception.
-	 * If the argument is incorrect (normally resulting in an exception), it returns null
-	 *
-	 * @param matcher matcher to check the group by
-	 * @param name    name of the group
-	 * @return the section of the matcher that is a group, or null, if that matcher does not contain said group
-	 */
-	public static String group(Matcher matcher, String name) {
-		try {
-			return matcher.group(name);
-		} catch (IllegalArgumentException | IllegalStateException exception) {
-			return null;
-		}
+		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
 	}
 
 	/**
@@ -193,6 +206,10 @@ public class StandardMacros {
 	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L709-L714">Optifine Doc</a>
 	 */
 	public static String getOsString() {
+        // Force MC_OS_LINUX under SDL_GPU on Mac to avoid shaderpack gates!
+        if (RenderSystem.hidesMacOsFromShaderPacks() && LWJGLUtil.getPlatform() == LWJGLUtil.PLATFORM_MACOSX) {
+            return "MC_OS_LINUX";
+        }
         return switch (LWJGLUtil.getPlatform()) {
             case LWJGLUtil.PLATFORM_MACOSX -> "MC_OS_MAC";
             case LWJGLUtil.PLATFORM_LINUX -> "MC_OS_LINUX";
@@ -208,7 +225,7 @@ public class StandardMacros {
 	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L716-L723">Optifine Doc</a>
 	 */
 	public static String getVendor() {
-		String vendor = Objects.requireNonNull(GL11.glGetString(GL11.GL_VENDOR)).toLowerCase(Locale.ROOT);
+		String vendor = Objects.requireNonNull(GLSMQueries.glGetString(GL11.GL_VENDOR)).toLowerCase(Locale.ROOT);
 		if (vendor.startsWith("ati")) {
 			return "MC_GL_VENDOR_ATI";
 		} else if (vendor.startsWith("intel")) {
@@ -230,7 +247,7 @@ public class StandardMacros {
 	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L725-L733">Optifine Doc</a>
 	 */
 	public static String getRenderer() {
-		String renderer = Objects.requireNonNull(GL11.glGetString(GL11.GL_RENDERER)).toLowerCase(Locale.ROOT);
+		String renderer = Objects.requireNonNull(GLSMQueries.glGetString(GL11.GL_RENDERER)).toLowerCase(Locale.ROOT);
 		if (renderer.startsWith("amd")) {
 			return "MC_GL_RENDERER_RADEON";
 		} else if (renderer.startsWith("ati")) {
@@ -251,6 +268,8 @@ public class StandardMacros {
 			return "MC_GL_RENDERER_QUADRO";
 		} else if (renderer.startsWith("mesa")) {
 			return "MC_GL_RENDERER_MESA";
+		} else if (renderer.startsWith("apple")) {
+			return "MC_GL_RENDERER_APPLE";
 		}
 		return "MC_GL_RENDERER_OTHER";
 	}
@@ -263,10 +282,10 @@ public class StandardMacros {
 	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L735-L738">Optifine Doc</a>
 	 */
 	public static Set<String> getGlExtensions() {
-		int numExtensions = GL11.glGetInteger(GL30.GL_NUM_EXTENSIONS);
+		int numExtensions = GLSMQueries.glGetInteger(GL30.GL_NUM_EXTENSIONS);
 		String[] extensions = new String[numExtensions];
 		for (int i = 0; i < numExtensions; i++) {
-			extensions[i] = GL30.glGetStringi(GL11.GL_EXTENSIONS, i);
+			extensions[i] = GLSMQueries.glGetStringi(GL11.GL_EXTENSIONS, i);
 		}
 
 		// TODO note that we do not add extensions based on if the shader uses them and if they are supported
@@ -292,11 +311,10 @@ public class StandardMacros {
 	 * @return List of definitions corresponding to the uniform names prefixed with "MC_"
 	 */
 	public static List<String> getIrisDefines() {
-		List<String> defines = new ArrayList<>();
-		// All Iris-exclusive uniforms should have a corresponding definition here. Example:
+        // All Iris-exclusive uniforms should have a corresponding definition here. Example:
 		// defines.add("MC_UNIFORM_DRAGON_DEATH_PROGRESS");
 
-		return defines;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -315,40 +333,13 @@ public class StandardMacros {
 
 	/**
 	 * Returns vanilla biome ID defines for use in shaders.
-	 * Generates #define BIOME_<BIOME_NAME> <biomeID> for all vanilla biomes.
+	 * Generates #define BIOME_<BIOME_NAME> <biomeID> for the 1.7.10 and modern names of all vanilla biomes.
 	 *
 	 * @return Map of vanilla biome defines and their IDs
 	 */
 	public static Map<String, String> getVanillaBiomeDefines() {
-		final Map<String, String> defines = new HashMap<>();
-
-		for (VanillaBiomeList.BiomeEntry entry : VanillaBiomeList.getVanillaBiomes()) {
-			if (entry.biome != null) {
-				defines.put("BIOME_" + entry.name, String.valueOf(entry.biome.biomeID));
-			}
-		}
-
-		// Modern biome name aliases - map modern names to 1.7.10 equivalents(ish)
-		addModernBiomeAlias(defines, "SWAMP", BiomeGenBase.swampland);
-		addModernBiomeAlias(defines, "SWAMP_HILLS", BiomeGenBase.swampland); // No hills variant in 1.7.10
-
-		// Modern biomes that don't exist in 1.7.10 - add dummy IDs that will never match
-		// This allows shader expressions to parse without errors while always evaluating to false/0
-		// Using negative IDs to avoid conflicts with actual biome IDs
-		defines.put("BIOME_NETHER_WASTES", "-1000");
-		defines.put("BIOME_SOUL_SAND_VALLEY", "-1001");
-		defines.put("BIOME_CRIMSON_FOREST", "-1002");
-		defines.put("BIOME_WARPED_FOREST", "-1003");
-		defines.put("BIOME_BASALT_DELTAS", "-1004");
-		defines.put("BIOME_LUSH_CAVES", "-1005");
-		defines.put("BIOME_PALE_GARDEN", "-1006");
-
+		final Map<String, String> defines = new LinkedHashMap<>();
+		VanillaBiomeList.getIdsByName().forEach((name, id) -> defines.put("BIOME_" + name, String.valueOf(id)));
 		return defines;
-	}
-
-	private static void addModernBiomeAlias(Map<String, String> defines, String modernName, BiomeGenBase biome) {
-		if (biome != null) {
-			defines.put("BIOME_" + modernName, String.valueOf(biome.biomeID));
-		}
 	}
 }

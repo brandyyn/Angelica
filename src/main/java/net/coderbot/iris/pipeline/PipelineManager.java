@@ -1,8 +1,12 @@
 package net.coderbot.iris.pipeline;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.rendering.celeritas.api.IrisShaderProviderHolder;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -19,6 +23,7 @@ public class PipelineManager {
 	private final Map<String, WorldRenderingPipeline> pipelinesPerDimension = new HashMap<>();
 	private WorldRenderingPipeline pipeline = new FixedFunctionWorldRenderingPipeline();
 	private String lastPreparedDimension = null;
+	private long shaderSection;
     @Getter
 	private int versionCounterForSodiumShaderReload = 0;
 
@@ -41,6 +46,13 @@ public class PipelineManager {
 			Iris.logger.info("Creating pipeline for dimension '{}'", currentDimension);
 			pipeline = pipelineFactory.apply(currentDimension);
 			pipelinesPerDimension.put(currentDimension, pipeline);
+			if (IrisShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider terrain) {
+				terrain.prepareTerrainPrograms(pipeline.getCeleritasTerrainPipeline());
+			}
+			BlockRenderingSettings.INSTANCE.reloadRendererIfRequired();
+			if (Tracy.ENABLED) {
+				shaderSection = Tracy.sectionEnter(Tracy.SECTION_SHADERS, "shaders " + Iris.getCurrentPackName() + " / " + currentDimension);
+			}
 		} else {
 			pipeline = pipelinesPerDimension.get(currentDimension);
 		}
@@ -70,6 +82,8 @@ public class PipelineManager {
 	 * @see <a href="https://github.com/IrisShaders/Iris/issues/1330">this GitHub issue</a>
 	 */
 	public void destroyPipeline() {
+		Tracy.sectionLeave(shaderSection);
+		shaderSection = 0L;
 		pipelinesPerDimension.forEach((dimensionName, pipeline) -> {
 			Iris.logger.info("Destroying pipeline for dimension '{}'", dimensionName);
 			resetTextureState();
@@ -82,6 +96,11 @@ public class PipelineManager {
 		versionCounterForSodiumShaderReload++;
 	}
 
+	public void discardPipeline(WorldRenderingPipeline unused) {
+		resetTextureState();
+		unused.destroy();
+	}
+
 	private void resetTextureState() {
 		// Unbind all textures
 		//
@@ -91,13 +110,13 @@ public class PipelineManager {
 		//
 		// Without this code, there will be weird issues when reloading certain shaderpacks.
 		for (int i = 0; i < 16; i++) {
-            GLStateManager.glActiveTexture(GL13.GL_TEXTURE0 + i);
-			GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}
 
 		// Set the active texture unit to unit 0
 		//
 		// This seems to be what most code expects. It's a sane default in any case.
-        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
 }

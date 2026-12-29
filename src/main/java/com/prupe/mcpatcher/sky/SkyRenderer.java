@@ -14,6 +14,9 @@ import net.minecraft.world.World;
 
 import org.lwjgl.opengl.GL11;
 
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.prupe.mcpatcher.MCLogger;
 import com.prupe.mcpatcher.MCPatcherUtils;
 import com.prupe.mcpatcher.mal.resource.BlendMethod;
@@ -384,42 +387,42 @@ public class SkyRenderer {
             TexturePackAPI.bindTexture(texture);
             setBlendingMethod(brightness);
 
-            GL11.glPushMatrix();
+            GLSMMatrices.glPushMatrix();
 
             if (rotate) {
-                GL11.glRotatef(celestialAngle * 360.0f * speed, axis[0], axis[1], axis[2]);
+                GLSMMatrices.glRotatef(celestialAngle * 360.0f * speed, axis[0], axis[1], axis[2]);
             }
 
             // north
-            GL11.glRotatef(90.0f, 1.0f, 0.0f, 0.0f);
-            GL11.glRotatef(-90.0f, 0.0f, 0.0f, 1.0f);
+            GLSMMatrices.glRotatef(90.0f, 1.0f, 0.0f, 0.0f);
+            GLSMMatrices.glRotatef(-90.0f, 0.0f, 0.0f, 1.0f);
             drawTile(4);
 
             // top
-            GL11.glPushMatrix();
-            GL11.glRotatef(90.0f, 1.0f, 0.0f, 0.0f);
+            GLSMMatrices.glPushMatrix();
+            GLSMMatrices.glRotatef(90.0f, 1.0f, 0.0f, 0.0f);
             drawTile(1);
-            GL11.glPopMatrix();
+            GLSMMatrices.glPopMatrix();
 
             // bottom
-            GL11.glPushMatrix();
-            GL11.glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
+            GLSMMatrices.glPushMatrix();
+            GLSMMatrices.glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
             drawTile(0);
-            GL11.glPopMatrix();
+            GLSMMatrices.glPopMatrix();
 
             // west
-            GL11.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            GLSMMatrices.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
             drawTile(5);
 
             // south
-            GL11.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            GLSMMatrices.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
             drawTile(2);
 
             // east
-            GL11.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            GLSMMatrices.glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
             drawTile(3);
 
-            GL11.glPopMatrix();
+            GLSMMatrices.glPopMatrix();
 
             return true;
         }
@@ -440,14 +443,14 @@ public class SkyRenderer {
             blendMethod.applyFade(brightness);
             blendMethod.applyAlphaTest();
             blendMethod.applyBlending();
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GLSMEnable.glEnable(GL11.GL_TEXTURE_2D);
         }
 
         static void clearBlendingMethod() {
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glEnable(GL11.GL_BLEND);
+            GLSMEnable.glDisable(GL11.GL_ALPHA_TEST);
+            GLSMEnable.glEnable(GL11.GL_BLEND);
             GLAPI.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO);
-            GL11.glColor4f(1.0f, 1.0f, 1.0f, rainStrength);
+            GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, rainStrength);
         }
     }
 }

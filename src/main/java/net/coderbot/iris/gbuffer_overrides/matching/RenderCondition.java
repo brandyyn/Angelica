@@ -8,15 +8,37 @@ public enum RenderCondition {
 	CLOUDS,
 	DESTROY,
 	BLOCK_ENTITIES,
+	BLOCK_ENTITIES_TRANSLUCENT,
 	BEACON_BEAM,
 	ENTITIES,
 	ENTITIES_TRANSLUCENT,
+	PARTICLES,
+	PARTICLES_TRANSLUCENT,
 	GLINT,
 	ENTITY_EYES,
 	HAND_OPAQUE,
 	HAND_TRANSLUCENT,
 	RAIN_SNOW,
 	WORLD_BORDER,
-	// NB: Must be last due to implementation details of DeferredWorldRenderingPipeline
-	SHADOW
+	LIGHTNING,
+	LINES,
+	SHADOW_ENTITIES(true),
+	SHADOW_LIGHTNING(true),
+	SHADOW_BLOCK(true),
+	SHADOW_TRANSLUCENT(true),
+	SHADOW(true);
+
+	private final boolean shadow;
+
+	RenderCondition() {
+		this(false);
+	}
+
+	RenderCondition(boolean shadow) {
+		this.shadow = shadow;
+	}
+
+	public boolean isShadow() {
+		return shadow;
+	}
 }

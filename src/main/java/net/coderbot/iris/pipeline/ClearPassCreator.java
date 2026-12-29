@@ -8,8 +8,10 @@ import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
 import org.joml.Vector4f;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 
@@ -21,7 +23,7 @@ import java.util.Map;
 public class ClearPassCreator {
 	public static ImmutableList<ClearPass> createClearPasses(RenderTargets renderTargets, boolean fullClear,
 															 PackRenderTargetDirectives renderTargetDirectives) {
-		final int maxDrawBuffers = GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
+		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
 
 		// Sort buffers by their clear color so we can group up glClear calls.
 		Map<Vector2i, Map<ClearPassInformation, IntList>> clearByColor = new HashMap<>();
@@ -31,21 +33,9 @@ public class ClearPassCreator {
 			final int buffer = bufferI;
 
 			if (fullClear || settings.shouldClear()) {
-				Vector4f defaultClearColor;
-
-				if (buffer == 0) {
-					// colortex0 is cleared to the fog color (with 1.0 alpha) by default.
-					defaultClearColor = null;
-				} else if (buffer == 1) {
-					// colortex1 is cleared to solid white (with 1.0 alpha) by default.
-					defaultClearColor = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
-				} else {
-					// all other buffers are cleared to solid black (with 0.0 alpha) by default.
-					defaultClearColor = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
-				}
-
 				RenderTarget target = renderTargets.get(buffer);
-				Vector4f clearColor = settings.getClearColor().orElse(defaultClearColor);
+				if (target == null) return;
+				Vector4f clearColor = getClearColor(buffer, settings);
 				clearByColor.computeIfAbsent(new Vector2i(target.getWidth(), target.getHeight()), size -> new HashMap<>()).computeIfAbsent(new ClearPassInformation(clearColor, target.getWidth(), target.getHeight()), color -> new IntArrayList()).add(buffer);
 			}
 		});
@@ -68,9 +58,9 @@ public class ClearPassCreator {
 					}
 
 					// No need to clear the depth buffer, since we're using Minecraft's depth buffer.
-					clearPasses.add(new ClearPass(clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
+					clearPasses.add(new ClearPass(clearPassName("alt", clearBuffers), clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
 						renderTargets.createClearFramebuffer(true, clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
-                    clearPasses.add(new ClearPass(clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
+                    clearPasses.add(new ClearPass(clearPassName("main", clearBuffers), clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
 						renderTargets.createClearFramebuffer(false, clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
 				}
 			});
@@ -79,9 +69,27 @@ public class ClearPassCreator {
 		return ImmutableList.copyOf(clearPasses);
 	}
 
+	@Nullable
+	public static Vector4f getClearColor(int buffer, PackRenderTargetDirectives.RenderTargetSettings settings) {
+		Vector4f defaultClearColor;
+
+		if (buffer == 0) {
+			// colortex0 is cleared to the fog color (with 1.0 alpha) by default.
+			defaultClearColor = null;
+		} else if (buffer == 1) {
+			// colortex1 is cleared to solid white (with 1.0 alpha) by default.
+			defaultClearColor = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
+		} else {
+			// all other buffers are cleared to solid black (with 0.0 alpha) by default.
+			defaultClearColor = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
+		}
+
+		return settings.getClearColor().orElse(defaultClearColor);
+	}
+
 	public static ImmutableList<ClearPass> createShadowClearPasses(ShadowRenderTargets renderTargets, boolean fullClear,
 																   PackShadowDirectives renderTargetDirectives) {
-		final int maxDrawBuffers = GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
+		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
 
 		// Sort buffers by their clear color so we can group up glClear calls.
 		Map<Vector4f, IntList> clearByColor = new HashMap<>();
@@ -114,14 +122,22 @@ public class ClearPassCreator {
 				}
 
 				// No need to clear the depth buffer, since we're using Minecraft's depth buffer.
-				clearPasses.add(new ClearPass(clearColor, renderTargets::getResolution, renderTargets::getResolution,
+				clearPasses.add(new ClearPass(clearPassName("shadow_alt", clearBuffers), clearColor, renderTargets::getResolution, renderTargets::getResolution,
 					renderTargets.createFramebufferWritingToAlt(clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
 
-				clearPasses.add(new ClearPass(clearColor, renderTargets::getResolution, renderTargets::getResolution,
+				clearPasses.add(new ClearPass(clearPassName("shadow_main", clearBuffers), clearColor, renderTargets::getResolution, renderTargets::getResolution,
 					renderTargets.createFramebufferWritingToMain(clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
 			}
 		});
 
 		return ImmutableList.copyOf(clearPasses);
+	}
+
+	private static String clearPassName(String kind, int[] clearBuffers) {
+		final StringBuilder sb = new StringBuilder("iris_clear_").append(kind);
+		for (int buffer : clearBuffers) {
+			sb.append('_').append(buffer);
+		}
+		return sb.toString();
 	}
 }

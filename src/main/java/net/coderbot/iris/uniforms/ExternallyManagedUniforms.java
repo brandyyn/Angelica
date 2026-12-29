@@ -1,7 +1,7 @@
 package net.coderbot.iris.uniforms;
 
 import net.coderbot.iris.gl.uniform.UniformHolder;
-import net.coderbot.iris.gl.uniform.UniformType;
+import com.gtnewhorizons.angelica.glsm.shader.UniformType;
 
 public class ExternallyManagedUniforms {
 	private ExternallyManagedUniforms() {
@@ -14,10 +14,10 @@ public class ExternallyManagedUniforms {
 		addMat4(uniformHolder, "iris_ProjectionMatrix");
 		addMat4(uniformHolder, "iris_ProjectionMatrixInverse");
 		addMat4(uniformHolder, "iris_LightmapTextureMatrix");
+		addMat4(uniformHolder, "iris_TextureMatrix");
 		addMat4(uniformHolder, "u_ModelViewProjectionMatrix");
 		addMat3(uniformHolder, "iris_NormalMatrix");
-		uniformHolder.externallyManagedUniform("heavyFog", UniformType.BOOL);
-		uniformHolder.externallyManagedUniform("angelica_ClipPlanesEnabled", UniformType.BOOL);
+		uniformHolder.externallyManagedUniform("angelica_ClipPlanesEnabled", UniformType.INT);
 		uniformHolder.externallyManagedUniform("angelica_ClipPlane[0]", UniformType.VEC4);
 	}
 

@@ -1,13 +1,20 @@
 package net.coderbot.iris.gui;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import cpw.mods.fml.client.config.GuiUtils;
 import lombok.Getter;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.audio.PositionedSoundRecord;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.util.ResourceLocation;
+import org.lwjgl.opengl.GL11;
+
+import java.util.List;
 
 /**
  * Class serving as abstraction and
@@ -58,11 +65,11 @@ public final class GuiUtil {
         final int vOffset = disabled ? 46 : hovered ? 86 : 66;
 
 		// Sets RenderSystem to use solid white as the tint color for blend mode, and enables blend mode
-		GLStateManager.glBlendColor(1.0f, 1.0f, 1.0f, 1.0f);
-		GLStateManager.enableBlend();
+		GLSMBlend.glBlendColor(1.0f, 1.0f, 1.0f, 1.0f);
+		GLSMBlend.enableBlend();
 
 		// Sets RenderSystem to be able to use textures when drawing
-        GLStateManager.enableTexture();
+        GLSMTextures.enableTexture();
 
 		// Top left section
 		GuiUtils.drawTexturedModalRect(x, y, 0, vOffset, halfWidth, halfHeight, 0);
@@ -111,6 +118,42 @@ public final class GuiUtil {
 		font.drawStringWithShadow(text, x + 4, y + 4, 0xFFFFFF);
 	}
 
+	public static void drawTextPanel(FontRenderer font, List<String> lines, int x, int y) {
+		int width = 0;
+		for (String line : lines) {
+			width = Math.max(width, font.getStringWidth(line));
+		}
+		drawPanel(x, y, width + 8, lines.size() * 10 + 6);
+		for (int i = 0; i < lines.size(); i++) {
+			font.drawStringWithShadow(lines.get(i), x + 4, y + 4 + i * 10, 0xFFFFFF);
+		}
+	}
+
+	public static void drawScrollingText(FontRenderer font, String text, int centerX, int minX, int maxX, int minY, int maxY, int color, int scale) {
+		final int textWidth = font.getStringWidth(text);
+		final int boxWidth = maxX - minX;
+		final int textY = ((minY + maxY) - font.FONT_HEIGHT) / 2 + 1;
+
+		if (textWidth > boxWidth) {
+			final int overflow = textWidth - boxWidth;
+			final double time = System.currentTimeMillis() / 1000.0;
+			final double period = Math.max(overflow * 0.5, 3.0);
+			final double t = (Math.sin((Math.PI / 2.0) * Math.cos((Math.PI * 2.0) * time / period)) / 2.0) + 0.5;
+			final int scroll = (int) (t * overflow);
+
+			final Minecraft mc = client();
+			GLSMEnable.glEnable(GL11.GL_SCISSOR_TEST);
+			GLSMRasterizer.glScissor(minX * scale, mc.displayHeight - (maxY * scale), boxWidth * scale, (maxY - minY) * scale);
+			font.drawStringWithShadow(text, minX - scroll, textY, color);
+			GLSMEnable.glDisable(GL11.GL_SCISSOR_TEST);
+		} else {
+			int textX = centerX - (textWidth / 2);
+			textX = Math.min(textX, maxX - textWidth);
+			textX = Math.max(textX, minX);
+			font.drawStringWithShadow(text, textX, textY, color);
+		}
+	}
+
 	/**
 	 * Shorten a text to a specific length, adding an ellipsis (...)
 	 * to the end if shortened.
@@ -140,11 +183,23 @@ public final class GuiUtil {
 	 * @return the translated text if found, otherwise the default provided
 	 */
 	public static String translateOrDefault(String defaultText, String translationDesc, Object ... format) {
-        final String translated = I18n.format(translationDesc, format);
+        final String translated = format.length == 0
+            ? translateLenient(translationDesc)
+            : I18n.format(translationDesc, format);
         if(!translated.equals(translationDesc)) {
             return translated;
         }
 		return defaultText;
+	}
+
+	private static final String FORMAT_ERROR_PREFIX = "Format error: ";
+
+	/**
+     * Nasty dirty hack, but it works.
+	 */
+	public static String translateLenient(String key) {
+		final String translated = I18n.format(key);
+		return translated.startsWith(FORMAT_ERROR_PREFIX) ? translated.substring(FORMAT_ERROR_PREFIX.length()) : translated;
 	}
 
 	/**
@@ -155,7 +210,7 @@ public final class GuiUtil {
 	 * or other action.
 	 */
 	public static void playButtonClickSound() {
-//		client().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1));
+		client().getSoundHandler().playSound(PositionedSoundRecord.func_147674_a(new ResourceLocation("gui.button.press"), 1.0F));
 	}
 
 	/**
@@ -193,11 +248,11 @@ public final class GuiUtil {
 		 */
 		public void draw(int x, int y) {
 			// Sets RenderSystem to use solid white as the tint color for blend mode, and enables blend mode
-            GLStateManager.glBlendColor(1.0f, 1.0f, 1.0f, 1.0f);
-            GLStateManager.enableBlend();
+            GLSMBlend.glBlendColor(1.0f, 1.0f, 1.0f, 1.0f);
+            GLSMBlend.enableBlend();
 
 			// Sets RenderSystem to be able to use textures when drawing
-            GLStateManager.enableTexture();
+            GLSMTextures.enableTexture();
 
 			// Draw the texture to the screen
 			GuiUtils.drawTexturedModalRect(x, y, u, v, width, height, 256);

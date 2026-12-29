@@ -12,15 +12,15 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.framebuffer.ViewportData;
 import net.coderbot.iris.gl.image.ImageInformation;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.PixelFormat;
-import net.coderbot.iris.gl.texture.PixelType;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.blending.AlphaTest;
-import net.coderbot.iris.gl.blending.AlphaTestFunction;
+import com.gtnewhorizons.angelica.glsm.states.AlphaTestFunction;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.gl.blending.BlendModeFunction;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
@@ -28,6 +28,7 @@ import net.coderbot.iris.gl.blending.BufferBlendInformation;
 import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
@@ -70,6 +71,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean shadowPlayer = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowBlockEntities = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowLightBlockEntities = OptionalBoolean.DEFAULT;
+	@Getter private OptionalBoolean supportsEndFlash = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean underwaterOverlay = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean sun = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean moon = OptionalBoolean.DEFAULT;
@@ -86,6 +88,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean concurrentCompute = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean beaconBeamDepth = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean separateAo = OptionalBoolean.DEFAULT;
+	@Getter private OptionalBoolean breaksAnisotropy = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean voxelizeLightBlocks = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean separateEntityDraws = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean frustumCulling = OptionalBoolean.DEFAULT;
@@ -97,6 +100,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean prepareBeforeShadow = OptionalBoolean.DEFAULT;
 	@Getter private List<String> sliderOptions = new ArrayList<>();
 	@Getter private final Map<String, List<String>> profiles = new LinkedHashMap<>();
+    @Getter private final Map<String, List<String>> profiles2 = new LinkedHashMap<>();
 	private List<String> mainScreenOptions = null;
 	@Getter private final Map<String, List<String>> subScreenOptions = new HashMap<>();
 	private Integer mainScreenColumnCount = null;
@@ -126,6 +130,43 @@ public class ShaderProperties {
 		// empty
 	}
 
+	private void parseCustomUniforms(Properties properties) {
+		properties.forEach((keyObject, valueObject) -> {
+			final String key = (String) keyObject;
+			final String value = (String) valueObject;
+
+			handlePassDirective("variable.", key, value, pass -> {
+				String[] parts = pass.split("\\.");
+				if (parts.length != 2) {
+					Iris.logger.warn("Custom variables should take the form of `variable.<type>.<name> = <expression>. Ignoring " + key);
+					return;
+				}
+
+				customUniforms.addVariable(parts[0], parts[1], value, false);
+			});
+
+			handlePassDirective("uniform.", key, value, pass -> {
+				String[] parts = pass.split("\\.");
+				if (parts.length != 2) {
+					Iris.logger.warn("Custom uniforms should take the form of `uniform.<type>.<name> = <expression>. Ignoring " + key);
+					return;
+				}
+
+				customUniforms.addVariable(parts[0], parts[1], value, true);
+			});
+		});
+	}
+
+	private static Properties loadProperties(String contents) {
+		final Properties properties = new OrderBackedProperties();
+		try {
+			properties.load(new StringReader(contents));
+		} catch (IOException e) {
+			Iris.logger.error("Error loading shaders.properties!", e);
+		}
+		return properties;
+	}
+
 	// TODO: Is there a better solution than having ShaderPack pass a root path to ShaderProperties to be able to read textures?
 	public ShaderProperties(String contents, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
         final String preprocessedContents = PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines);
@@ -139,14 +180,11 @@ public class ShaderProperties {
 			}
 		}
 
-        final Properties preprocessed = new OrderBackedProperties();
-        final Properties original = new OrderBackedProperties();
-		try {
-			preprocessed.load(new StringReader(preprocessedContents));
-			original.load(new StringReader(contents));
-		} catch (IOException e) {
-			Iris.logger.error("Error loading shaders.properties!", e);
-		}
+		final Properties preprocessed = loadProperties(preprocessedContents);
+		final Properties original = loadProperties(contents);
+
+		final RealtimeSettings realtime = shaderPackOptions.getRealtimeSettings();
+		parseCustomUniforms(realtime.isEmpty() ? preprocessed : loadProperties(PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines, realtime)));
 
 		preprocessed.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
@@ -204,6 +242,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "shadowPlayer", bool -> shadowPlayer = bool);
 			handleBooleanDirective(key, value, "shadowBlockEntities", bool -> shadowBlockEntities = bool);
 			handleBooleanDirective(key, value, "shadowLightBlockEntities", bool -> shadowLightBlockEntities = bool);
+			handleBooleanDirective(key, value, "endFlashShadows", bool -> supportsEndFlash = bool);
 			handleBooleanDirective(key, value, "underwaterOverlay", bool -> underwaterOverlay = bool);
 			handleBooleanDirective(key, value, "sun", bool -> sun = bool);
 			handleBooleanDirective(key, value, "moon", bool -> moon = bool);
@@ -218,6 +257,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "allowConcurrentCompute", bool -> concurrentCompute = bool);
 			handleBooleanDirective(key, value, "beacon.beam.depth", bool -> beaconBeamDepth = bool);
 			handleBooleanDirective(key, value, "separateAo", bool -> separateAo = bool);
+			handleBooleanDirective(key, value, "breaksAnisotropy", bool -> breaksAnisotropy = bool);
 			handleBooleanDirective(key, value, "voxelizeLightBlocks", bool -> voxelizeLightBlocks = bool);
 			handleBooleanDirective(key, value, "separateEntityDraws", bool -> separateEntityDraws = bool);
 			handleBooleanDirective(key, value, "frustum.culling", bool -> frustumCulling = bool);
@@ -470,7 +510,7 @@ public class ShaderProperties {
 				parseCustomImage(imageName, value);
 			});
 
-			// Parse buffer objects: bufferObject.<index> = <size> [relative <scaleX> <scaleY>]
+			// Parse buffer objects: bufferObject.<index> = <size> [<file> | relative <scaleX> <scaleY>]
 			handlePassDirective("bufferObject.", key, value, indexStr -> {
 				parseBufferObject(indexStr, value);
 			});
@@ -483,26 +523,6 @@ public class ShaderProperties {
 					Iris.logger.debug("[CustomTextures] Parsed customTexture.{} = {}", samplerName, value);
 				}
 			});
-
-            handlePassDirective("variable.", key, value, pass -> {
-                String[] parts = pass.split("\\.");
-                if (parts.length != 2) {
-                    Iris.logger.warn("Custom variables should take the form of `variable.<type>.<name> = <expression>. Ignoring " + key);
-                    return;
-                }
-
-                customUniforms.addVariable(parts[0], parts[1], value, false);
-            });
-
-            handlePassDirective("uniform.", key, value, pass -> {
-               String[] parts = pass.split("\\.");
-               if (parts.length != 2) {
-                   Iris.logger.warn("Custom uniforms sould take the form of `uniform.<type>.<name> = <expression>. Ignoring " + key);
-                   return;
-               }
-
-               customUniforms.addVariable(parts[0], parts[1], value, true);
-            });
 
 			// TODO: Buffer size directives
 			// TODO: Conditional program enabling directives
@@ -517,6 +537,7 @@ public class ShaderProperties {
 			// the last definition being used, should be tested if behavior matches OptiFine
 			handleWhitespacedListDirective(key, value, "sliders", sliders -> sliderOptions = sliders);
 			handlePrefixedWhitespacedListDirective("profile.", key, value, profiles::put);
+            handlePrefixedWhitespacedListDirective("profile2.", key, value, profiles2::put);
 
 			if (handleIntDirective(key, value, "screen.columns", columns -> mainScreenColumnCount = columns)) {
 				return;
@@ -532,9 +553,9 @@ public class ShaderProperties {
 	}
 
 	private static void handleBooleanValue(String key, String value, BooleanConsumer handler) {
-		if ("true".equals(value)) {
+		if ("true".equals(value) || "1".equals(value)) {
 			handler.accept(true);
-		} else if ("false".equals(value)) {
+		} else if ("false".equals(value) || "0".equals(value)) {
 			handler.accept(false);
 		} else {
 			Iris.logger.warn("Unexpected value for boolean key " + key + " in shaders.properties: got " + value + ", but expected either true or false");
@@ -542,16 +563,8 @@ public class ShaderProperties {
 	}
 
 	private static void handleBooleanDirective(String key, String value, String expectedKey, Consumer<OptionalBoolean> handler) {
-		if (!expectedKey.equals(key)) {
-			return;
-		}
-
-		if ("true".equals(value)) {
-			handler.accept(OptionalBoolean.TRUE);
-		} else if ("false".equals(value)) {
-			handler.accept(OptionalBoolean.FALSE);
-		} else {
-			Iris.logger.warn("Unexpected value for boolean key " + key + " in shaders.properties: got " + value + ", but expected either true or false");
+		if (expectedKey.equals(key)) {
+			handleBooleanValue(key, value, bool -> handler.accept(bool ? OptionalBoolean.TRUE : OptionalBoolean.FALSE));
 		}
 	}
 
@@ -751,14 +764,14 @@ public class ShaderProperties {
 
 	/**
 	 * Parses a buffer object directive.
-	 * Format: bufferObject.<index> = <size> [relative <scaleX> <scaleY>]
+	 * Format: bufferObject.<index> = <size> [<file> | relative <scaleX> <scaleY>]
 	 */
 	private void parseBufferObject(String indexStr, String value) {
 		try {
 			final int index = Integer.parseInt(indexStr);
 
-			if (index > 8) {
-				Iris.logger.error("SSBO index " + index + " exceeds maximum of 8, buffers 9+ are reserved");
+			if (index > 12) {
+				Iris.logger.error("SSBO index " + index + " exceeds maximum of 12, buffers 13+ are reserved");
 				return;
 			}
 
@@ -769,7 +782,7 @@ public class ShaderProperties {
 				return;
 			}
 
-			final int size = Integer.parseInt(parts[0]);
+			final long size = Long.parseLong(parts[0]);
 
 			// Size < 1 means the shader dev intended to disable the buffer
 			if (size < 1) {
@@ -782,10 +795,9 @@ public class ShaderProperties {
 				// Relative: size relative scaleX scaleY
 				float scaleX = Float.parseFloat(parts[2]);
 				float scaleY = Float.parseFloat(parts[3]);
-				info = new ShaderStorageInfo(size, true, scaleX, scaleY);
+				info = new ShaderStorageInfo(size, true, scaleX, scaleY, null);
 			} else {
-				// Absolute: size only
-				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f);
+				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f, parts.length == 2 ? parts[1] : null);
 			}
 
 			bufferObjects.put(index, info);

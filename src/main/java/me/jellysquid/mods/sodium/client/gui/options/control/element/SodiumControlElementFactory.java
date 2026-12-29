@@ -1,12 +1,13 @@
 package me.jellysquid.mods.sodium.client.gui.options.control.element;
 
-import com.gtnewhorizons.angelica.config.AngelicaConfig;
+import lombok.Getter;
 import me.jellysquid.mods.sodium.client.gui.options.Option;
 import me.jellysquid.mods.sodium.client.gui.options.control.ControlElement;
 import me.jellysquid.mods.sodium.client.gui.options.control.ControlValueFormatter;
 import me.jellysquid.mods.sodium.client.gui.utils.Rect2i;
 import me.jellysquid.mods.sodium.client.util.Dim2i;
 import net.minecraft.util.MathHelper;
+import org.lwjgl.input.Keyboard;
 
 public class SodiumControlElementFactory implements ControlElementFactory {
     @Override
@@ -27,21 +28,21 @@ public class SodiumControlElementFactory implements ControlElementFactory {
     private static class CyclingControlElement<T extends Enum<T>> extends SodiumControlElement<T> {
         private final T[] allowedValues;
         private final String[] names;
-        private int currentIndex;
 
         public CyclingControlElement(Option<T> option, Dim2i dim, T[] allowedValues, String[] names) {
             super(option, dim);
 
             this.allowedValues = allowedValues;
             this.names = names;
-            this.currentIndex = 0;
+        }
 
-            for (int i = 0; i < allowedValues.length; i++) {
-                if (allowedValues[i] == option.getValue()) {
-                    this.currentIndex = i;
-                    break;
+        private int currentIndex() {
+            for (int i = 0; i < this.allowedValues.length; i++) {
+                if (this.allowedValues[i] == this.option.getValue()) {
+                    return i;
                 }
             }
+            return 0;
         }
 
         @Override
@@ -49,7 +50,7 @@ public class SodiumControlElementFactory implements ControlElementFactory {
             super.render(mouseX, mouseY, delta);
 
             Enum<T> value = this.option.getValue();
-            String name = this.names[value.ordinal()];
+            String name = this.formatValue(this.names[value.ordinal()]);
 
             int strWidth = this.getTextWidth(name);
             this.drawString(name, this.dim.getLimitX() - strWidth - 6, this.dim.getCenterY() - 4, 0xFFFFFFFF);
@@ -57,32 +58,21 @@ public class SodiumControlElementFactory implements ControlElementFactory {
 
         @Override
         public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if(AngelicaConfig.enableReesesSodiumOptions) {
-                if (this.option.isAvailable() && this.dim.containsCursor(mouseX, mouseY) && (button == 0 || button == 1)) {
-                    this.currentIndex = Math.floorMod(this.currentIndex + (button == 0 ? 1 : -1), this.allowedValues.length);
-                    this.option.setValue(this.allowedValues[this.currentIndex]);
-                    this.playClickSound();
+            if (this.option.isAvailable() && this.dim.containsCursor(mouseX, mouseY) && (button == 0 || button == 1)) {
+                this.option.setValue(this.allowedValues[Math.floorMod(this.currentIndex() + (button == 0 ? 1 : -1), this.allowedValues.length)]);
+                this.playClickSound();
 
-                    return true;
-                }
-            } else {
-                if (this.option.isAvailable() && button == 0 && this.dim.containsCursor(mouseX, mouseY)) {
-                    this.currentIndex = (this.currentIndex + 1) % this.allowedValues.length;
-                    this.option.setValue(this.allowedValues[this.currentIndex]);
-                    this.playClickSound();
-
-                    return true;
-                }
+                return true;
             }
 
             return false;
         }
     }
 
-    private static class SliderControlElement extends SodiumControlElement<Integer> {
+    public static final class SliderControlElement extends SodiumControlElement<Integer> {
         private static final int THUMB_WIDTH = 2, TRACK_HEIGHT = 1;
 
-        private final Rect2i sliderBounds;
+        @Getter private final Rect2i sliderBounds;
         private final ControlValueFormatter formatter;
 
         private final int min;
@@ -120,7 +110,7 @@ public class SodiumControlElementFactory implements ControlElementFactory {
             int sliderWidth = this.sliderBounds.getWidth();
             int sliderHeight = this.sliderBounds.getHeight();
 
-            String label = this.formatter.format(this.option.getValue());
+            String label = this.formatValue(this.formatter.format(this.option.getValue()));
             int labelWidth = this.font.getStringWidth(label);
 
             this.drawString(label, sliderX + sliderWidth - labelWidth, sliderY + (sliderHeight / 2) - 4, 0xFFFFFFFF);
@@ -137,12 +127,12 @@ public class SodiumControlElementFactory implements ControlElementFactory {
             double thumbOffset = MathHelper.clamp_double((double) (this.getIntValue() - this.min) / this.range * sliderWidth, 0, sliderWidth);
 
             double thumbX = sliderX + thumbOffset - THUMB_WIDTH;
-            double trackY = sliderY + (sliderHeight / 2) - ((double) TRACK_HEIGHT / 2);
+            double trackY = sliderY + ((double) sliderHeight / 2) - ((double) TRACK_HEIGHT / 2);
 
             this.drawRect(thumbX, sliderY, thumbX + (THUMB_WIDTH * 2), sliderY + sliderHeight, 0xFFFFFFFF);
             this.drawRect(sliderX, trackY, sliderX + sliderWidth, trackY + TRACK_HEIGHT, 0xFFFFFFFF);
 
-            String label = String.valueOf(this.getIntValue());
+            String label = this.formatter.format(this.getIntValue());
 
             int labelWidth = this.font.getStringWidth(label);
 
@@ -195,6 +185,30 @@ public class SodiumControlElementFactory implements ControlElementFactory {
             }
 
             return false;
+        }
+
+        @Override
+        public boolean keyTyped(char typedChar, int keyCode) {
+            if (!this.option.isAvailable()) {
+                return false;
+            }
+
+            final int step;
+            if (keyCode == Keyboard.KEY_LEFT) {
+                step = -this.interval;
+            } else if (keyCode == Keyboard.KEY_RIGHT) {
+                step = this.interval;
+            } else {
+                return false;
+            }
+
+            final int value = MathHelper.clamp_int(this.option.getValue() + step, this.min, this.min + this.range);
+
+            if (this.option.getValue() != value) {
+                this.option.setValue(value);
+            }
+
+            return true;
         }
     }
 

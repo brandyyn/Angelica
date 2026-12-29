@@ -1,14 +1,18 @@
 package net.coderbot.iris.gl.texture;
 
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL43;
 
 public interface DepthCopyStrategy {
 	// FB -> T
 	class Gl20CopyTexture implements DepthCopyStrategy {
+		private static final Tracy.ZoneId Z_DEPTH_COPY_BIND = Tracy.zoneId("depthCopyBind", Tracy.COLOR_IRIS);
+		private static final Tracy.ZoneId Z_DEPTH_COPY_TEX_SUB = Tracy.zoneId("depthCopyTexSub", Tracy.COLOR_IRIS);
+
 		private Gl20CopyTexture() {
 			// private
 		}
@@ -20,27 +24,39 @@ public interface DepthCopyStrategy {
 
 		@Override
 		public void copy(GlFramebuffer sourceFb, int sourceTexture, GlFramebuffer destFb, int destTexture, int width, int height) {
-			sourceFb.bindAsReadBuffer();
+			if (Tracy.ENABLED) Tracy.beginZone(Z_DEPTH_COPY_BIND);
+			try {
+				sourceFb.bindAsReadBuffer();
+			} finally {
+				if (Tracy.ENABLED) Tracy.endZone();
+			}
 
-			RenderSystem.copyTexSubImage2D(
-				destTexture,
-				// target
-				GL11.GL_TEXTURE_2D,
-				// level
-				0,
-				// xoffset, yoffset
-				0, 0,
-				// x, y
-				0, 0,
-				// width
-				width,
-				// height
-				height);
+			if (Tracy.ENABLED) Tracy.beginZone(Z_DEPTH_COPY_TEX_SUB);
+			try {
+				RenderSystem.copyTexSubImage2D(
+					destTexture,
+					// target
+					GL11.GL_TEXTURE_2D,
+					// level
+					0,
+					// xoffset, yoffset
+					0, 0,
+					// x, y
+					0, 0,
+					// width
+					width,
+					// height
+					height);
+			} finally {
+				if (Tracy.ENABLED) Tracy.endZone();
+			}
 		}
 	}
 
 	// FB -> FB
 	class Gl30BlitFbCombinedDepthStencil implements DepthCopyStrategy {
+		private static final Tracy.ZoneId Z_DEPTH_COPY_BLIT = Tracy.zoneId("depthCopyBlit", Tracy.COLOR_IRIS);
+
 		private Gl30BlitFbCombinedDepthStencil() {
 			// private
 		}
@@ -52,16 +68,23 @@ public interface DepthCopyStrategy {
 
 		@Override
 		public void copy(GlFramebuffer sourceFb, int sourceTexture, GlFramebuffer destFb, int destTexture, int width, int height) {
-			RenderSystem.blitFramebuffer(sourceFb.getId(), destFb.getId(), 0, 0, width, height,
-				0, 0, width, height,
-				GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT,
-				GL11.GL_NEAREST);
+			if (Tracy.ENABLED) Tracy.beginZone(Z_DEPTH_COPY_BLIT);
+			try {
+				RenderSystem.blitFramebuffer(sourceFb.getId(), destFb.getId(), 0, 0, width, height,
+					0, 0, width, height,
+					GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT,
+					GL11.GL_NEAREST);
+			} finally {
+				if (Tracy.ENABLED) Tracy.endZone();
+			}
 		}
 	}
 
 	// T -> T
 	// Fastest
 	class Gl43CopyImage implements DepthCopyStrategy {
+		private static final Tracy.ZoneId Z_DEPTH_COPY_IMAGE = Tracy.zoneId("depthCopyImage", Tracy.COLOR_IRIS);
+
 		private Gl43CopyImage() {
 			// private
 		}
@@ -73,7 +96,12 @@ public interface DepthCopyStrategy {
 
 		@Override
 		public void copy(GlFramebuffer sourceFb, int sourceTexture, GlFramebuffer destFb, int destTexture, int width, int height) {
-			GL43.glCopyImageSubData(sourceTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, destTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+			if (Tracy.ENABLED) Tracy.beginZone(Z_DEPTH_COPY_IMAGE);
+			try {
+				GLSMTextures.glCopyImageSubData(sourceTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, destTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+			} finally {
+				if (Tracy.ENABLED) Tracy.endZone();
+			}
 		}
 	}
 

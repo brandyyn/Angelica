@@ -1,65 +1,55 @@
 package com.gtnewhorizons.angelica.mixins.early.celeritas.features.culling;
 
-import com.gtnewhorizons.angelica.AngelicaMod;
+import com.gtnewhorizons.angelica.experimental.surround.Surround;
+import com.gtnewhorizons.angelica.proxy.ClientProxy;
 import com.gtnewhorizons.angelica.rendering.celeritas.CeleritasWorldRenderer;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
+import com.gtnewhorizons.angelica.rendering.particles.ParticleCulling;
 import net.minecraft.client.particle.EffectRenderer;
 import net.minecraft.client.particle.EntityFX;
-import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.entity.Entity;
-import net.minecraft.tileentity.TileEntity;
-import org.embeddedt.embeddium.impl.render.viewport.Viewport;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * EffectRenderer mixin for celeritas particle culling.
- * Culls particles that are outside the view frustum.
- */
 @Mixin(EffectRenderer.class)
 public class MixinEffectRenderer {
 
     @Unique
-    private Viewport cullingViewport;
+    private static final Tracy.ZoneId angelica$Z_PARTICLE_PASS = Tracy.zoneId("particlePass", Tracy.COLOR_CLIENT);
 
     @Unique
-    private void setupCullingViewport() {
-        final boolean useCulling = AngelicaMod.options().advanced.useParticleCulling;
+    private CeleritasWorldRenderer cullingRenderer;
+
+    @Unique
+    private boolean particleVisible;
+
+    @Surround(id = "viewport", method = {"renderParticles", "renderLitParticles"})
+    private void setupViewport(Entity player, float partialTickTime) {
+        final boolean useCulling = ClientProxy.options().advanced.useParticleCulling;
         if(useCulling) {
-            this.cullingViewport = CeleritasWorldRenderer.getInstance().getLastViewport();
+            this.cullingRenderer = CeleritasWorldRenderer.getInstanceOrNull();
         } else {
-            this.cullingViewport = null;
+            this.cullingRenderer = null;
         }
+        if (Tracy.ENABLED) Tracy.beginZone(angelica$Z_PARTICLE_PASS);
     }
 
-    @Inject(method = "renderParticles", at = @At("HEAD"))
-    private void setupViewport$standard(Entity player, float partialTickTime, CallbackInfo ci) {
-        setupCullingViewport();
+    @Surround.Finally("viewport")
+    private void endParticlePass() {
+        if (Tracy.ENABLED) Tracy.endZone();
     }
 
-    @Redirect(method = "renderParticles", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/EntityFX;renderParticle(Lnet/minecraft/client/renderer/Tessellator;FFFFFF)V"))
-    private void renderParticles(EntityFX particle, Tessellator tessellator, float partialTicks, float rotationX, float rotationZ, float rotationYZ, float rotationXY, float rotationXZ) {
-        if (cullingViewport == null || particle.boundingBox == TileEntity.INFINITE_EXTENT_AABB ||
-            cullingViewport.isBoxVisible(particle.boundingBox.minX, particle.boundingBox.minY, particle.boundingBox.minZ,
-                                         particle.boundingBox.maxX, particle.boundingBox.maxY, particle.boundingBox.maxZ)) {
-            particle.renderParticle(tessellator, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
-        }
+    @Redirect(method = {"renderParticles", "renderLitParticles"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/EntityFX;getBrightnessForRender(F)I"))
+    private int cullParticles(EntityFX particle, float partialTicks) {
+        this.particleVisible = ParticleCulling.visible(this.cullingRenderer, particle.posX, particle.posY, particle.posZ);
+        return this.particleVisible ? particle.getBrightnessForRender(partialTicks) : 0;
     }
 
-    @Inject(method = "renderLitParticles", at = @At("HEAD"))
-    private void setupViewport$lit(Entity player, float partialTickTime, CallbackInfo ci) {
-        setupCullingViewport();
-    }
-
-    @Redirect(method = "renderLitParticles", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/EntityFX;renderParticle(Lnet/minecraft/client/renderer/Tessellator;FFFFFF)V"))
-    private void renderLitParticles(EntityFX particle, Tessellator tessellator, float partialTicks, float rotationX, float rotationZ, float rotationYZ, float rotationXY, float rotationXZ) {
-        if (cullingViewport == null || particle.boundingBox == TileEntity.INFINITE_EXTENT_AABB ||
-            cullingViewport.isBoxVisible(particle.boundingBox.minX, particle.boundingBox.minY, particle.boundingBox.minZ,
-                                         particle.boundingBox.maxX, particle.boundingBox.maxY, particle.boundingBox.maxZ)) {
-            particle.renderParticle(tessellator, partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
-        }
+    @Surround(id = "cull", method = {"renderParticles", "renderLitParticles"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/EntityFX;renderParticle(Lnet/minecraft/client/renderer/Tessellator;FFFFFF)V"))
+    private void cullInvisible() {
+        @Surround.Skip
+        boolean culled = !this.particleVisible;
     }
 }

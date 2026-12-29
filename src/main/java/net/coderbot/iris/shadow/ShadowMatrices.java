@@ -1,6 +1,12 @@
 package net.coderbot.iris.shadow;
 
+import com.gtnewhorizons.angelica.compat.etfuturum.EndFlashCompat;
 import com.gtnewhorizons.angelica.compat.toremove.MatrixStack;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.world.WorldProviderEnd;
 import org.joml.Matrix4f;
 
 import static com.gtnewhorizons.angelica.compat.mojang.Constants.DEGREES_TO_RADIANS;
@@ -11,16 +17,16 @@ public class ShadowMatrices {
 
 	// NB: These matrices are in column-major order, not row-major order like what you'd expect!
 
-	public static Matrix4f createOrthoMatrix(float halfPlaneLength) {
+	public static Matrix4f createOrthoMatrix(float halfPlaneLength, float nearPlane, float farPlane) {
 		return new Matrix4f(
 				// column 1
 				1.0f / halfPlaneLength, 0f, 0f, 0f,
 				// column 2
 				0f, 1.0f / halfPlaneLength, 0f, 0f,
 				// column 3
-				0f, 0f, 2.0f / (NEAR - FAR), 0f,
+				0f, 0f, 2.0f / (nearPlane - farPlane), 0f,
 				// column 4
-				0f, 0f, -(FAR + NEAR) / (FAR - NEAR), 1f
+				0f, 0f, -(farPlane + nearPlane) / (farPlane - nearPlane), 1f
 		);
 	}
 
@@ -40,22 +46,40 @@ public class ShadowMatrices {
 	}
 
 	public static void createBaselineModelViewMatrix(MatrixStack target, float shadowAngle, float sunPathRotation) {
-		final float skyAngle;
-
-		if (shadowAngle < 0.25f) {
-			skyAngle = shadowAngle + 0.75f;
-		} else {
-			skyAngle = shadowAngle - 0.25f;
-		}
-
 		target.peek().getNormal().identity();
 		target.peek().getModel().identity();
 
 		target.peek().getModel().translate(0.0f, 0.0f, -100.0f);
-        target.rotateX(90F * DEGREES_TO_RADIANS);
-        target.rotateZ(skyAngle * -360.0f * DEGREES_TO_RADIANS);
-        target.rotateX(sunPathRotation * DEGREES_TO_RADIANS);
+
+		if (isEndFlashShadow()) {
+			// Project shadows from the End flash direction instead of the sun/moon.
+			target.rotateX((0.0f - EndFlashCompat.getXAngle()) * DEGREES_TO_RADIANS);
+			target.rotateY(EndFlashCompat.getYAngle() * DEGREES_TO_RADIANS);
+		} else {
+			final float skyAngle;
+
+			if (shadowAngle < 0.25f) {
+				skyAngle = shadowAngle + 0.75f;
+			} else {
+				skyAngle = shadowAngle - 0.25f;
+			}
+
+			target.rotateX(90F * DEGREES_TO_RADIANS);
+			target.rotateZ(skyAngle * -360.0f * DEGREES_TO_RADIANS);
+			target.rotateX(sunPathRotation * DEGREES_TO_RADIANS);
+		}
     }
+
+	private static boolean isEndFlashShadow() {
+		final Minecraft mc = Minecraft.getMinecraft();
+		if (mc == null) {
+			return false;
+		}
+		final WorldClient world = mc.theWorld;
+		return world != null && world.provider instanceof WorldProviderEnd
+			&& EndFlashCompat.isAvailable()
+			&& Iris.getPipelineManager().getPipeline().map(WorldRenderingPipeline::supportsEndFlash).orElse(false);
+	}
 
 	public static void snapModelViewToGrid(MatrixStack target, float shadowIntervalSize, double cameraX, double cameraY, double cameraZ) {
 		if (Math.abs(shadowIntervalSize) == 0.0F) {
@@ -104,7 +128,7 @@ public class ShadowMatrices {
 					0f, 0f, -1.000390648841858f, 1f
 			);
 
-			test("ortho projection hpl=32", expected, createOrthoMatrix(32.0f));
+			test("ortho projection hpl=32", expected, createOrthoMatrix(32.0f, 0.05f, 256.0f));
 
 			// const float shadowDistance = 110.0;
 			// /* SHADOWHPL:110.0 */
@@ -115,7 +139,7 @@ public class ShadowMatrices {
 					0, 0, -1.000390648841858f, 1
 			);
 
-			test("ortho projection hpl=110", expected110, createOrthoMatrix(110.0f));
+			test("ortho projection hpl=110", expected110, createOrthoMatrix(110.0f, 0.05f, 256.0f));
 
 			Matrix4f expected90Proj = new Matrix4f(
 					1.0f, 0.0f, 0.0f, 0.0f,

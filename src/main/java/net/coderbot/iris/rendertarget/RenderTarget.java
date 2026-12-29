@@ -3,12 +3,13 @@ package net.coderbot.iris.rendertarget;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.*;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import lombok.Getter;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.PixelFormat;
-import net.coderbot.iris.gl.texture.PixelType;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelType;
 import org.joml.Vector2i;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -18,6 +19,8 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
 public class RenderTarget {
+	private static final Tracy.ZoneId Z_GEN_MIPMAP = Tracy.zoneId("genMipmap", Tracy.COLOR_IRIS);
+
 	@Getter
     private final InternalTextureFormat internalFormat;
 	private final PixelFormat format;
@@ -30,6 +33,8 @@ public class RenderTarget {
 	private boolean isValid;
 	private final int mainTexture;
 	private final int altTexture;
+	private boolean mainDirty = true;
+	private boolean altDirty = true;
 
 	private static final ByteBuffer NULL_BUFFER = null;
 
@@ -45,7 +50,7 @@ public class RenderTarget {
 
         try (MemoryStack stack = stackPush()) {
             IntBuffer textures = stack.mallocInt(2);
-            GL11.glGenTextures(textures);
+            GLSMTextures.glGenTextures(textures);
 
             this.mainTexture = textures.get(0);
             this.altTexture = textures.get(1);
@@ -57,7 +62,7 @@ public class RenderTarget {
 
 		// Clean up after ourselves
 		// This is strictly defensive to ensure that other buggy code doesn't tamper with our textures
-		GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+		GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 	}
 
 	private void setupTexture(int texture, int width, int height, boolean allowsLinear) {
@@ -87,6 +92,43 @@ public class RenderTarget {
 		resizeTexture(mainTexture, width, height);
 
 		resizeTexture(altTexture, width, height);
+
+		mainDirty = true;
+		altDirty = true;
+	}
+
+	public void markDirty(boolean isAlt) {
+		if (isAlt) altDirty = true; else mainDirty = true;
+	}
+
+	public void markBothDirty() {
+		mainDirty = true;
+		altDirty = true;
+	}
+
+	public void setupMipmapping(boolean readFromAlt) {
+		int texture = readFromAlt ? getAltTexture() : getMainTexture();
+
+		// Only regen when the sampled side has been written since the last regen.
+		if (readFromAlt ? altDirty : mainDirty) {
+			if (Tracy.ENABLED) {
+				Tracy.beginZone(Z_GEN_MIPMAP);
+				Tracy.zoneValue(texture);
+			}
+			try {
+				RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
+			} finally {
+				if (Tracy.ENABLED) Tracy.endZone();
+			}
+			if (readFromAlt) altDirty = false; else mainDirty = false;
+		}
+
+		int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
+		if (internalFormat.getPixelFormat().isInteger()) {
+			filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
+		}
+
+		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
 
     public int getMainTexture() {
@@ -107,7 +149,7 @@ public class RenderTarget {
 		isValid = false;
         deleteBuffer.put(0, mainTexture);
         deleteBuffer.put(1, altTexture);
-        GLStateManager.glDeleteTextures(deleteBuffer);
+        GLSMTextures.glDeleteTextures(deleteBuffer);
 	}
 
 	private void requireValid() {

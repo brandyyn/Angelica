@@ -6,6 +6,7 @@ import com.google.common.collect.ImmutableSet;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
+import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.parsing.ParsedString;
@@ -13,6 +14,7 @@ import net.coderbot.iris.shaderpack.transform.line.LineTransform;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -88,35 +90,27 @@ public final class OptionAnnotatedSource {
 	// TODO: Use an immutable list type
 	private final ImmutableMap<String, IntList> booleanDefineReferences;
 
-	private static final ImmutableSet<String> VALID_CONST_OPTION_NAMES = ImmutableSet.of(
+	private static final ImmutableSet<String> VALID_CONST_OPTION_NAMES;
+
+	static {
+		final ImmutableSet.Builder<String> names = ImmutableSet.<String>builder().add(
 			"shadowMapResolution",
 			"shadowDistance",
+			"voxelDistance",
 			"shadowDistanceRenderMul",
 			"entityShadowDistanceMul",
 			"shadowIntervalSize",
 			"generateShadowMipmap",
 			"generateShadowColorMipmap",
 			"shadowHardwareFiltering",
-			"shadowHardwareFiltering0",
-			"shadowHardwareFiltering1",
 			"shadowtex0Mipmap",
 			"shadowtexMipmap",
 			"shadowtex1Mipmap",
-			"shadowcolor0Mipmap",
-			"shadowColor0Mipmap",
-			"shadowcolor1Mipmap",
-			"shadowColor1Mipmap",
 			"shadowtex0Nearest",
 			"shadowtexNearest",
 			"shadow0MinMagNearest",
 			"shadowtex1Nearest",
 			"shadow1MinMagNearest",
-			"shadowcolor0Nearest",
-			"shadowColor0Nearest",
-			"shadowColor0MinMagNearest",
-			"shadowcolor1Nearest",
-			"shadowColor1Nearest",
-			"shadowColor1MinMagNearest",
 			"wetnessHalflife",
 			"drynessHalflife",
 			"eyeBrightnessHalflife",
@@ -124,8 +118,17 @@ public final class OptionAnnotatedSource {
 			"sunPathRotation",
 			"ambientOcclusionLevel",
 			"superSamplingLevel",
-			"noiseTextureResolution"
-	);
+			"noiseTextureResolution");
+
+		for (int i = 0; i < PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS; i++) {
+			for (String buffer : new String[] { "shadowcolor" + i, "shadowColor" + i }) {
+				names.add(buffer + "Mipmap", buffer + "Nearest", buffer + "MinMagNearest");
+			}
+			names.add("shadowHardwareFiltering" + i);
+		}
+
+		VALID_CONST_OPTION_NAMES = names.build();
+	}
 
 	public OptionAnnotatedSource(final String source) {
 		// Match any valid newline sequence
@@ -456,22 +459,22 @@ public final class OptionAnnotatedSource {
 		return builder.build();
 	}
 
-	public LineTransform asTransform(OptionValues values) {
-		return (index, line) -> edit(values, index, line);
+	public LineTransform asTransform(OptionValues values, RealtimeSettings realtime) {
+		return (index, line) -> edit(values, realtime, index, line);
 	}
 
 	public String apply(OptionValues values) {
 		StringBuilder source = new StringBuilder();
 
 		for (int index = 0; index < lines.size(); index++) {
-			source.append(edit(values, index, lines.get(index)));
+			source.append(edit(values, RealtimeSettings.NONE, index, lines.get(index)));
 			source.append('\n');
 		}
 
 		return source.toString();
 	}
 
-	private String edit(OptionValues values, int index, String existing) {
+	private String edit(OptionValues values, RealtimeSettings realtime, int index, String existing) {
 		// See if it's a boolean option
 		BooleanOption booleanOption = booleanOptions.get(index);
 
@@ -494,7 +497,9 @@ public final class OptionAnnotatedSource {
 		StringOption stringOption = stringOptions.get(index);
 
 		if (stringOption != null) {
-			return values.getStringValue(stringOption.getName()).map(value -> {
+			final Optional<String> currentValue = Optional.ofNullable(realtime.sourceValue(stringOption.getName())).or(() -> values.getStringValue(stringOption.getName()));
+
+			return currentValue.map(value -> {
 				if (stringOption.getType() == OptionType.DEFINE) {
 					return "#define " + stringOption.getName() + " " + value + " // OptionAnnotatedSource: Changed option";
 				} else if (stringOption.getType() == OptionType.CONST) {

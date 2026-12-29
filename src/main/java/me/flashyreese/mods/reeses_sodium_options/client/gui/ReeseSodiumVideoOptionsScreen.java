@@ -1,16 +1,25 @@
 package me.flashyreese.mods.reeses_sodium_options.client.gui;
 
+import com.gtnewhorizons.angelica.client.gui.CompatibilityOptionPages;
+import com.gtnewhorizons.angelica.client.gui.DynamicLightsOptionPages;
 import com.gtnewhorizons.angelica.client.gui.FontConfigScreen;
+import com.gtnewhorizons.angelica.client.gui.ModOptionPages;
+import com.gtnewhorizons.angelica.client.gui.RendererOptionPages;
+import com.gtnewhorizons.angelica.client.gui.ScrollableGuiScreen;
+import com.gtnewhorizons.angelica.client.gui.TracyOptionPages;
 import com.gtnewhorizons.angelica.compat.mojang.Element;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import jss.notfine.gui.GuiCustomMenu;
+import com.gtnewhorizons.angelica.config.SystemProperties;
+import com.gtnewhorizons.angelica.dynamiclights.DynamicLights;
+import com.gtnewhorizons.angelica.glsm.profiling.TracyOptions;
+import com.gtnewhorizons.angelica.rendering.celeritas.TerrainVertexFormats;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.BasicFrame;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.components.SearchTextFieldComponent;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.tab.Tab;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.frame.tab.TabFrame;
 import me.jellysquid.mods.sodium.client.gui.SodiumGameOptionPages;
-import me.jellysquid.mods.sodium.client.gui.SodiumOptionsGUI;
+import me.jellysquid.mods.sodium.client.gui.SodiumGameOptions;
 import me.jellysquid.mods.sodium.client.gui.options.Option;
 import me.jellysquid.mods.sodium.client.gui.options.OptionFlag;
 import me.jellysquid.mods.sodium.client.gui.options.OptionGroup;
@@ -26,13 +35,19 @@ import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
-public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
+public class ReeseSodiumVideoOptionsScreen extends ScrollableGuiScreen {
+    private static final float ASPECT_RATIO = 5f / 4f;
+    private static final int MINIMUM_WIDTH = 550;
+
     @Nullable
     private Element focused;
 
@@ -42,19 +57,72 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
 
     private static final AtomicReference<String> lastSearch = new AtomicReference<>("");
 
+    private final List<Element> children = new CopyOnWriteArrayList<>();
+    private final List<OptionPage> pages = new ArrayList<>();
+
+    public final GuiScreen prevScreen;
+
+    private FlatButtonWidget applyButton, closeButton, undoButton;
+    private boolean hasPendingChanges;
+    private String pendingPage;
+
     private AbstractFrame frame;
     private SearchTextFieldComponent searchTextField;
 
     public ReeseSodiumVideoOptionsScreen(GuiScreen prevScreen) {
-        super(prevScreen);
+        this.prevScreen = prevScreen;
+
+        final var precisePosition = CompatibilityOptionPages.precisePosition();
+        this.pages.add(RendererOptionPages.withLink(SodiumGameOptionPages.general(), this));
+        this.pages.add(RendererOptionPages.renderer(precisePosition));
+        this.pages.add(SodiumGameOptionPages.quality());
+        this.pages.add(SodiumGameOptionPages.advanced());
+        this.pages.add(SodiumGameOptionPages.performance());
+        this.pages.add(SodiumGameOptionPages.fpsReducer());
+        this.pages.add(SodiumGameOptionPages.appearance());
+        this.pages.add(SodiumGameOptionPages.text());
+        this.pages.add(CompatibilityOptionPages.compatibility(precisePosition));
+
+        if (DynamicLights.configEnabled) {
+            this.pages.add(DynamicLightsOptionPages.dynamicLights());
+        }
+
+        if (ModOptionPages.hasOptions()) {
+            this.pages.add(ModOptionPages.mods());
+        }
+
+        if (SystemProperties.debugTooling() || TracyOptions.backendPresent()) {
+            this.pages.add(TracyOptionPages.tracy());
+        }
+    }
+
+    public void showPage(String name) {
+        this.pendingPage = name;
+    }
+
+    private void applyPendingPage() {
+        if (this.pendingPage == null) return;
+        lastSearch.set("");
+        tabFrameSelectedTab.set(this.pendingPage);
+        optionPageScrollBarOffset.set(0);
+        this.pendingPage = null;
+        this.rebuildGUI();
+    }
+
+    @Override
+    public List<? extends Element> children() {
+        return children;
+    }
+
+    @Override
+    public void onGuiClosed() {
+        Keyboard.enableRepeatEvents(false);
     }
 
     // Hackalicious! Rebuild UI
-    @Override
     public void rebuildGUI() {
         // Preserve search focus state across rebuilds
         boolean wasSearchFocused = this.searchTextField != null && this.searchTextField.isFocused();
-        this.children.clear();
         this.initGui();
         if (wasSearchFocused && this.searchTextField != null) {
             this.searchTextField.setFocused(true);
@@ -74,6 +142,8 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
 
     @Override
     public void initGui() {
+        Keyboard.enableRepeatEvents(true);
+        this.children.clear();
         this.frame = this.parentFrameBuilder().build();
         this.children.add(this.frame);
 
@@ -88,10 +158,10 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
     protected BasicFrame.Builder parentFrameBuilder() {
         final BasicFrame.Builder basicFrameBuilder;
 
-        // Calculates if resolution exceeds 16:9 ratio, force 16:9
+        // Clamp width on wide screens
         int newWidth = this.width;
-        if ((float) this.width / (float) this.height > 1.77777777778) {
-            newWidth = (int) (this.height * 1.77777777778);
+        if (this.width > MINIMUM_WIDTH && (float) this.width / (float) this.height > ASPECT_RATIO) {
+            newWidth = Math.max(MINIMUM_WIDTH, (int) (this.height * ASPECT_RATIO));
         }
 
         final Dim2i basicFrameDim = new Dim2i((this.width - newWidth) / 2, 0, newWidth, this.height);
@@ -101,9 +171,9 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
         final Dim2i applyButtonDim = new Dim2i(tabFrameDim.getLimitX() - 134, tabFrameDim.getLimitY() + 5, 65, 20);
         final Dim2i closeButtonDim = new Dim2i(tabFrameDim.getLimitX() - 65, tabFrameDim.getLimitY() + 5, 65, 20);
 
-        this.undoButton = new FlatButtonWidget(undoButtonDim, "Undo", this::undoChanges);
-        this.applyButton = new FlatButtonWidget(applyButtonDim, "Apply", this::applyChanges);
-        this.closeButton = new FlatButtonWidget(closeButtonDim, "Close", this::onClose);
+        this.undoButton = new FlatButtonWidget(undoButtonDim, I18n.format("sodium.options.buttons.undo"), this::undoChanges);
+        this.applyButton = new FlatButtonWidget(applyButtonDim, I18n.format("sodium.options.buttons.apply"), this::applyChanges);
+        this.closeButton = new FlatButtonWidget(closeButtonDim, I18n.format("gui.done"), this::onClose);
 
         // Pre-compute button text and widths to avoid duplicate calculations
         final String irisText = Iris.enabled ? I18n.format(IrisApi.getInstance().getMainScreenLanguageKey()) : null;
@@ -191,6 +261,7 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        this.applyPendingPage();
         super.drawDefaultBackground();
         handleMouseScroll(mouseX, mouseY, partialTicks);
         this.updateControls();
@@ -198,16 +269,7 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
     }
 
     private void updateControls() {
-        boolean hasChanges = this.getAllOptions()
-                .anyMatch(Option::hasChanged);
-
-        for (OptionPage page : this.pages) {
-            for (Option<?> option : page.getOptions()) {
-                if (option.hasChanged()) {
-                    hasChanges = true;
-                }
-            }
-        }
+        final boolean hasChanges = this.getAllOptions().anyMatch(Option::hasChanged);
 
         this.applyButton.setEnabled(hasChanges);
         this.undoButton.setVisible(hasChanges);
@@ -234,15 +296,13 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
             flags.addAll(option.getFlags());
             dirtyStorages.add(option.getStorage());
         }));
-
-
-        if (flags.contains(OptionFlag.REQUIRES_RENDERER_RELOAD)) {
-            this.mc.renderGlobal.loadRenderers();
-        }
+        TerrainVertexFormats.reloadPackIfPending();
 
         if (flags.contains(OptionFlag.REQUIRES_ASSET_RELOAD)) {
-            this.mc.getTextureMapBlocks().setMipmapLevels(this.mc.gameSettings.mipmapLevels);
+            SodiumGameOptions.applyAtlasSettings();
             this.mc.refreshResources();
+        } else if (flags.contains(OptionFlag.REQUIRES_RENDERER_RELOAD)) {
+            this.mc.renderGlobal.loadRenderers();
         }
 
         for (OptionStorage<?> storage : dirtyStorages) {
@@ -281,27 +341,39 @@ public class ReeseSodiumVideoOptionsScreen extends SodiumOptionsGUI {
             onClose();
             return;
         }
-        if (keyCode == Keyboard.KEY_P) {
-            if(isShiftKeyDown()){
-                this.mc.displayGuiScreen(new GuiCustomMenu(this.prevScreen, SodiumGameOptionPages.general(), SodiumGameOptionPages.quality(), SodiumGameOptionPages.advanced(), SodiumGameOptionPages.performance(), SodiumGameOptionPages.appearance()));
-            } else if (isCtrlKeyDown()) {
-                this.mc.displayGuiScreen(new SodiumOptionsGUI(this.prevScreen));
-            }
-        }
-
         if(focused != null) {
             focused.keyTyped(typedChar, keyCode);
         }
     }
 
     @Override
+    protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
+        final boolean onSearchField = this.searchTextField.isMouseOver(mouseX, mouseY);
+
+        super.mouseClicked(mouseX, mouseY, mouseButton);
+        this.children.forEach(element -> element.mouseClicked(mouseX, mouseY, mouseButton));
+
+        if (!onSearchField) {
+            this.searchTextField.setFocused(false);
+            this.setFocused(this.frame);
+        }
+    }
+
+    @Override
+    protected void mouseClickMove(int mouseX, int mouseY, int mouseButton, long timeSinceLastClick) {
+        super.mouseClickMove(mouseX, mouseY, mouseButton, timeSinceLastClick);
+
+        this.children.forEach(element -> element.mouseDragged(mouseX, mouseY, mouseButton));
+    }
+
     public boolean shouldCloseOnEsc() {
         return !this.hasPendingChanges;
     }
 
-    @Override
+    // We can't override onGuiClosed due to StackOverflow
     public void onClose() {
         lastSearch.set("");
-        super.onClose();
+        this.mc.displayGuiScreen(this.prevScreen);
+        super.onGuiClosed();
     }
 }

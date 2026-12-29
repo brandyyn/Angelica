@@ -1,15 +1,24 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import java.util.EnumMap;
+import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.CeleritasTerrainParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
+import net.coderbot.iris.pipeline.transform.parameter.DHParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import net.coderbot.iris.pipeline.transform.parameter.TextureStageParameters;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import org.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
+import org.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -86,16 +95,43 @@ public class TransformPatcher {
         }
 
         // if there is no cache result, transform the shaders
+        final EnumMap<PatchShaderType, ShaderTransformer.StageArtifact> artifacts = new EnumMap<>(PatchShaderType.class);
         if (result == null) {
-            result = ShaderTransformer.transform(vertex, geometry, tessControl, tessEval, fragment, parameters);
+            result = ShaderTransformer.transform(vertex, geometry, tessControl, tessEval, fragment, parameters, artifacts);
             if (useCache) {
                 synchronized (cache) {
                     // Double-check in case another thread added it while we were transforming
                     final Map<PatchShaderType, String> existing = cache.get(key);
                     if (existing != null) {
-                        return existing;
+                        result = existing;
+                    } else {
+                        cache.put(key, result);
                     }
-                    cache.put(key, result);
+                }
+            }
+        }
+
+        if (result != null && RenderSystem.isGLES()) {
+            for (Map.Entry<PatchShaderType, String> entry : result.entrySet()) {
+                final String src = entry.getValue();
+                if (src == null) continue;
+                final PatchShaderType pType = entry.getKey();
+                CompatShaderTransformer.prewarm(src, pType.glShaderType.id, pType == PatchShaderType.FRAGMENT);
+            }
+        }
+
+        if (result != null && RenderSystem.requiresSpirvShaders()) {
+            final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+            if (processor != null) {
+                for (Map.Entry<PatchShaderType, String> entry : result.entrySet()) {
+                    final String src = entry.getValue();
+                    if (src == null) continue;
+                    final ShaderTransformer.StageArtifact art = artifacts.get(entry.getKey());
+                    if (art != null) {
+                        processor.onTransformed(src, art.tree(), art.headerLen(), entry.getKey().glShaderType);
+                    } else {
+                        processor.onTransformed(src, entry.getKey().glShaderType);
+                    }
                 }
             }
         }
@@ -103,28 +139,57 @@ public class TransformPatcher {
         return result;
     }
 
+    public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, boolean scrollGlint) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, tessControl != null, inputs, scrollGlint, Instancing.NONE));
+    }
+
+    public static Map<PatchShaderType, String> patchAttributesInstanced(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, boolean scrollGlint, Instancing instancing) {
+        return patchAttributesInstanced(vertex, geometry, tessControl, tessEval, fragment, inputs, scrollGlint, instancing, false);
+    }
+
+    public static Map<PatchShaderType, String> patchAttributesInstanced(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, boolean scrollGlint, Instancing instancing, boolean clipDiscard) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, tessControl != null, inputs, scrollGlint, instancing, false, clipDiscard));
+    }
+
+    public static Map<PatchShaderType, String> patchAttributesWideLines(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, boolean clipDiscard) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, tessControl != null, inputs, false, Instancing.NONE, true, clipDiscard));
+    }
+
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, inputs));
+        return patchAttributes(vertex, geometry, tessControl, tessEval, fragment, inputs, false);
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String fragment, InputAvailability inputs) {
         return patchAttributes(vertex, geometry, null, null, fragment, inputs);
     }
 
-    public static Map<PatchShaderType, String> patchCeleritasTerrain(String vertex, String geometry, String fragment) {
-        return transform(vertex, geometry, null, null, fragment, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN));
+    public static Map<PatchShaderType, String> patchCeleritasTerrain(String vertex, String geometry, String fragment, ChunkVertexType vertexType, VertexFetchMode vertexFetchMode, boolean chunkFade) {
+        return transform(vertex, geometry, null, null, fragment, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, vertexType, vertexFetchMode, chunkFade));
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {
         return patchComposite(vertex, geometry, null, null, fragment, TextureStage.COMPOSITE_AND_FINAL, null);
     }
 
-    public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String tessControl, String tessEval, String fragment) {
-        return patchComposite(vertex, geometry, tessControl, tessEval, fragment, TextureStage.COMPOSITE_AND_FINAL, null);
-    }
-
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String tessControl, String tessEval, String fragment, TextureStage stage, Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
         return transform(vertex, geometry, tessControl, tessEval, fragment, new TextureStageParameters(Patch.COMPOSITE, stage, textureMap));
+    }
+
+
+    public static Map<PatchShaderType, String> patchDHTerrain(
+        String name, String vertex, String tessControl, String tessEval, String geometry, String fragment,
+        Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment,
+            new DHParameters(Patch.DH_TERRAIN, textureMap));
+    }
+
+
+    public static Map<PatchShaderType, String> patchDHGeneric(
+        String name, String vertex, String tessControl, String tessEval, String geometry, String fragment,
+        Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment,
+            new DHParameters(Patch.DH_GENERIC, textureMap));
+
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment, TextureStage stage, Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
@@ -135,8 +200,21 @@ public class TransformPatcher {
         if (compute == null) {
             return null;
         }
-        Map<PatchShaderType, String> result = ShaderTransformer.transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap));
-        return result != null ? result.get(PatchShaderType.COMPUTE) : null;
+        final EnumMap<PatchShaderType, ShaderTransformer.StageArtifact> artifacts = new EnumMap<>(PatchShaderType.class);
+        Map<PatchShaderType, String> result = ShaderTransformer.transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap), artifacts);
+        final String transformed = result != null ? result.get(PatchShaderType.COMPUTE) : null;
+        if (transformed != null && RenderSystem.requiresSpirvShaders()) {
+            final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+            if (processor != null) {
+                final ShaderTransformer.StageArtifact art = artifacts.get(PatchShaderType.COMPUTE);
+                if (art != null) {
+                    processor.onTransformed(transformed, art.tree(), art.headerLen(), PatchShaderType.COMPUTE.glShaderType);
+                } else {
+                    processor.onTransformed(transformed, PatchShaderType.COMPUTE.glShaderType);
+                }
+            }
+        }
+        return transformed;
     }
 
     public static void clearCache() {

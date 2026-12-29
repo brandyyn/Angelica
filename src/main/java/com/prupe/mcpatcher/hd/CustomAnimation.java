@@ -14,6 +14,8 @@ import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.glu.GLU;
 
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.prupe.mcpatcher.MCLogger;
 import com.prupe.mcpatcher.MCPatcherUtils;
 import com.prupe.mcpatcher.mal.resource.GLAPI;
@@ -145,8 +147,8 @@ public class CustomAnimation implements Comparable<CustomAnimation> {
             return;
         }
         TexturePackAPI.bindTexture(dstName);
-        int dstWidth = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-        int dstHeight = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+        int dstWidth = GLSMTextures.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+        int dstHeight = GLSMTextures.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
         int levels = MipmapHelper.getMipmapLevelsForCurrentTexture();
         if (x + w > dstWidth || y + h > dstHeight) {
             properties.error(
@@ -238,7 +240,7 @@ public class CustomAnimation implements Comparable<CustomAnimation> {
         }
         GLAPI.glBindTexture(texture);
         update(texture, 0, 0);
-        int glError = GL11.glGetError();
+        int glError = GLSMQueries.glGetError();
         if (glError != 0) {
             logger.severe("%s: %s", this, GLU.gluErrorString(glError));
             error = true;
@@ -351,7 +353,7 @@ public class CustomAnimation implements Comparable<CustomAnimation> {
     // Without the cast the code won't compile
     @SuppressWarnings("RedundantCast")
     private void update(int texture, int dx, int dy) {
-        GL11.glTexSubImage2D(
+        GLSMTextures.glTexSubImage2D(
             GL11.GL_TEXTURE_2D,
             mipmapLevel,
             x + dx,

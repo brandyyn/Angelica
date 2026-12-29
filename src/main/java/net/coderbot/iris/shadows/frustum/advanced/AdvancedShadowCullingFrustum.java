@@ -1,13 +1,18 @@
 package net.coderbot.iris.shadows.frustum.advanced;
 
+import cpw.mods.fml.common.Optional;
+import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShadowCullingFrustum;
+import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import net.coderbot.iris.shadows.frustum.BoxCuller;
 import net.minecraft.client.renderer.culling.Frustrum;
 import net.minecraft.util.AxisAlignedBB;
 import org.embeddedt.embeddium.impl.render.viewport.Viewport;
 import org.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
 import org.embeddedt.embeddium.impl.render.viewport.frustum.Frustum;
+import org.embeddedt.embeddium.impl.render.viewport.frustum.ShadowSearchFrustum;
 import org.joml.Math;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
@@ -32,7 +37,8 @@ import org.joml.Vector4f;
  * are not sensitive to the specific internal ordering of planes and corners, in order to avoid potential bugs at the
  * cost of slightly more computations.</p>
  */
-public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportProvider, Frustum {
+@Optional.Interface(modid = "distanthorizons", iface = "com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShadowCullingFrustum")
+public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportProvider, Frustum, ShadowSearchFrustum, IDhApiShadowCullingFrustum {
 	private static final int MAX_CLIPPING_PLANES = 13;
 
 	/**
@@ -79,6 +85,8 @@ public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportPr
 
 	private final BaseClippingPlanes baseClippingPlanes = new BaseClippingPlanes();
 	private final boolean[] isBackArray = new boolean[6];
+	private int worldMinYDH;
+	private int worldMaxYDH;
 
 	public AdvancedShadowCullingFrustum() {
 		for (int i = 0; i < MAX_CLIPPING_PLANES; i++) {
@@ -86,7 +94,7 @@ public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportPr
 		}
 	}
 
-	public void init(Matrix4f playerView, Matrix4f playerProjection, Vector3f shadowLightVector, BoxCuller boxCuller) {
+	public void init(Matrix4fc playerView, Matrix4fc playerProjection, Vector3f shadowLightVector, BoxCuller boxCuller) {
 		this.shadowLightVectorFromOrigin.set(shadowLightVector);
 		this.boxCuller = boxCuller;
 		this.planeCount = 0;
@@ -273,8 +281,44 @@ public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportPr
 	}
 
 	@Override
+	public int intersectAab(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+		if (boxCuller != null && boxCuller.isCulledViewRelative(minX, minY, minZ, maxX, maxY, maxZ)) {
+			return OUTSIDE;
+		}
+
+		final int result = intersectCorners(minX, minY, minZ, maxX, maxY, maxZ);
+
+		if (result == FULLY_INSIDE && boxCuller != null
+				&& !boxCuller.isFullyInsideViewRelative(minX, minY, minZ, maxX, maxY, maxZ)) {
+			return PARTIALLY_INSIDE;
+		}
+
+		return result;
+	}
+
+	@Override
 	public Viewport sodium$createViewport() {
 		return new Viewport(this, position.set(xPosition, yPosition, zPosition));
+	}
+
+	@Override
+	public boolean supportsOcclusionSearch() {
+		return true;
+	}
+
+	@Override
+	public float shadowLightX() {
+		return this.shadowLightVectorFromOrigin.x();
+	}
+
+	@Override
+	public float shadowLightY() {
+		return this.shadowLightVectorFromOrigin.y();
+	}
+
+	@Override
+	public float shadowLightZ() {
+		return this.shadowLightVectorFromOrigin.z();
 	}
 
 	protected boolean isVisible(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
@@ -297,5 +341,41 @@ public class AdvancedShadowCullingFrustum extends Frustrum implements ViewportPr
 		}
 
 		return true;
+	}
+
+	protected int intersectCorners(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+		boolean inside = true;
+
+		for (int i = 0; i < planeCount; ++i) {
+			final Vector4f plane = this.planes[i];
+
+			final float px = plane.x();
+			final float py = plane.y();
+			final float pz = plane.z();
+			final float pw = plane.w();
+
+			if (Math.fma(px, px < 0 ? minX : maxX, Math.fma(py, py < 0 ? minY : maxY, pz * (pz < 0 ? minZ : maxZ))) < -pw) {
+				return OUTSIDE;
+			}
+
+			if (Math.fma(px, px < 0 ? maxX : minX, Math.fma(py, py < 0 ? maxY : minY, pz * (pz < 0 ? maxZ : minZ))) < -pw) {
+				inside = false;
+			}
+		}
+
+		return inside ? FULLY_INSIDE : PARTIALLY_INSIDE;
+	}
+
+	@Optional.Method(modid = "distanthorizons")
+	@Override
+	public void update(int worldMinBlockY, int worldMaxBlockY, DhApiMat4f worldViewProjection) {
+		this.worldMinYDH = worldMinBlockY;
+		this.worldMaxYDH = worldMaxBlockY;
+	}
+
+	@Optional.Method(modid = "distanthorizons")
+	@Override
+	public boolean intersects(int lodBlockPosMinX, int lodBlockPosMinZ, int lodBlockWidth, int lodDetailLevel) {
+		return this.isVisible(lodBlockPosMinX, this.worldMinYDH, lodBlockPosMinZ, lodBlockPosMinX + lodBlockWidth, this.worldMaxYDH, lodBlockPosMinZ + lodBlockWidth);
 	}
 }

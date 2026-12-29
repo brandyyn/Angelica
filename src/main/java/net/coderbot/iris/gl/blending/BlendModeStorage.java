@@ -1,127 +1,181 @@
 package net.coderbot.iris.gl.blending;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
+import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import lombok.Getter;
 
 public class BlendModeStorage {
-	private static final int MAX_DRAW_BUFFERS = 8;
+    private static final int MAX_DRAW_BUFFERS = 8;
 
-	private static boolean originalBlendEnable;
-	private static final BlendState originalBlend = new BlendState();
-	@Getter private static boolean blendLocked;
-	@Getter private static boolean hasDeferredChanges;
-	private static final int[] bufferOverrideIndices = new int[MAX_DRAW_BUFFERS];
-	private static final boolean[] bufferOverrideIsDisable = new boolean[MAX_DRAW_BUFFERS];
-	private static final BlendState[] bufferOverrideStates = new BlendState[MAX_DRAW_BUFFERS];
-	private static int bufferOverrideCount;
+    private static boolean vanillaBlendEnable;
+    private static final BlendState vanillaBlend = new BlendState();
 
-	static {
-		for (int i = 0; i < MAX_DRAW_BUFFERS; i++) {
-			bufferOverrideStates[i] = new BlendState();
-		}
-	}
+    @Getter
+    private static boolean blendLocked;
+    @Getter
+    private static boolean overrideHeld;
+
+    private static boolean hasGlobalOverride;
+
+    private static boolean hasDeferredChanges;
+    private static final int[] bufferOverrideIndices = new int[MAX_DRAW_BUFFERS];
+    private static final boolean[] bufferOverrideIsDisable = new boolean[MAX_DRAW_BUFFERS];
+    private static final BlendState[] bufferOverrideStates = new BlendState[MAX_DRAW_BUFFERS];
+    private static int bufferOverrideCount;
+
+    static {
+        for (int i = 0; i < MAX_DRAW_BUFFERS; i++) {
+            bufferOverrideStates[i] = new BlendState();
+        }
+    }
 
     public static void overrideBlend(BlendState override) {
-		if (!blendLocked) {
-			// Only save the previous state if the blend mode wasn't already locked
-			originalBlendEnable = GLStateManager.getBlendMode().isEnabled();
-            originalBlend.set(GLStateManager.getBlendState());
-		}
+        captureVanilla();
 
-		bufferOverrideCount = 0;
-		hasDeferredChanges = false;
-		blendLocked = false;
+        bufferOverrideCount = 0;
+        hasDeferredChanges = false;
+        overrideHeld = true;
+        hasGlobalOverride = true;
 
-		if (override == null) {
-            GLStateManager.disableBlend();
-		} else {
-            GLStateManager.enableBlend();
-            GLStateManager.tryBlendFuncSeparate(override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
-		}
+        blendLocked = false;
+        try {
+            if (override == null) {
+                GLSMBlend.disableBlend();
+            } else {
+                GLSMBlend.enableBlend();
+                GLSMBlend.tryBlendFuncSeparate(override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
+            }
+        } finally {
+            blendLocked = true;
+        }
+    }
 
-		blendLocked = true;
-	}
+    public static void overrideBufferBlend(int index, BlendState override) {
+        captureVanilla();
 
-	public static void overrideBufferBlend(int index, BlendState override) {
-		if (!blendLocked) {
-			// Only save the previous state if the blend mode wasn't already locked
-            originalBlendEnable = GLStateManager.getBlendMode().isEnabled();
-            originalBlend.set(GLStateManager.getBlendState());
-		}
+        if (override == null) {
+            RenderSystem.disableBufferBlend(index);
+        } else {
+            RenderSystem.enableBufferBlend(index);
+            RenderSystem.blendFuncSeparatei(index, override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
+        }
 
-		if (override == null) {
-			RenderSystem.disableBufferBlend(index);
-		} else {
-			RenderSystem.enableBufferBlend(index);
-			RenderSystem.blendFuncSeparatei(index, override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
-		}
+        if (bufferOverrideCount < MAX_DRAW_BUFFERS) {
+            final int slot = bufferOverrideCount++;
+            bufferOverrideIndices[slot] = index;
+            bufferOverrideIsDisable[slot] = (override == null);
+            if (override != null) {
+                bufferOverrideStates[slot].setAll(override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
+            }
+        }
+        overrideHeld = true;
+        blendLocked = true;
+    }
 
-		if (bufferOverrideCount < MAX_DRAW_BUFFERS) {
-			final int slot = bufferOverrideCount++;
-			bufferOverrideIndices[slot] = index;
-			bufferOverrideIsDisable[slot] = (override == null);
-			if (override != null) {
-				bufferOverrideStates[slot].setAll(override.getSrcRgb(), override.getDstRgb(), override.getSrcAlpha(), override.getDstAlpha());
-			}
-		}
-		blendLocked = true;
-	}
+    private static void captureVanilla() {
+        if (!overrideHeld) {
+            vanillaBlendEnable = GLSMBlend.getBlendMode().isEnabled();
+            vanillaBlend.set(GLSMBlend.getBlendState());
+        }
+    }
 
-	public static void deferBlendModeToggle(boolean enabled) {
-		originalBlendEnable = enabled;
-		hasDeferredChanges = true;
-	}
+    public static void deferBlendModeToggle(boolean enabled) {
+        if (enabled == vanillaBlendEnable) return;
+        vanillaBlendEnable = enabled;
+        hasDeferredChanges = true;
+    }
 
-	public static void deferBlendFunc(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
-        originalBlend.setAll(srcRgb, dstRgb, srcAlpha, dstAlpha);
-		hasDeferredChanges = true;
-	}
+    public static void deferBlendFunc(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+        if (vanillaBlend.getSrcRgb() == srcRgb && vanillaBlend.getDstRgb() == dstRgb && vanillaBlend.getSrcAlpha() == srcAlpha && vanillaBlend.getDstAlpha() == dstAlpha) {
+            return;
+        }
+        vanillaBlend.setAll(srcRgb, dstRgb, srcAlpha, dstAlpha);
+        hasDeferredChanges = true;
+    }
 
-	public static void flushDeferredBlend() {
-		if (!blendLocked || !hasDeferredChanges) return;
-		hasDeferredChanges = false;
-		blendLocked = false;
+    public static void flushDeferredBlend() {
+        if (!overrideHeld || !hasDeferredChanges || hasGlobalOverride) return;
+        hasDeferredChanges = false;
+        applyVanilla();
+        reassertBufferOverrides();
+    }
 
-		if (originalBlendEnable) {
-			GLStateManager.enableBlend();
-		} else {
-			GLStateManager.disableBlend();
-		}
-		GLStateManager.tryBlendFuncSeparate(
-			originalBlend.getSrcRgb(), originalBlend.getDstRgb(),
-			originalBlend.getSrcAlpha(), originalBlend.getDstAlpha());
+    private static void reassertBufferOverrides() {
+        for (int i = 0; i < bufferOverrideCount; i++) {
+            final int idx = bufferOverrideIndices[i];
+            if (bufferOverrideIsDisable[i]) {
+                RenderSystem.disableBufferBlend(idx);
+            } else {
+                final BlendState s = bufferOverrideStates[i];
+                RenderSystem.enableBufferBlend(idx);
+                RenderSystem.blendFuncSeparatei(idx, s.getSrcRgb(), s.getDstRgb(), s.getSrcAlpha(), s.getDstAlpha());
+            }
+        }
+    }
 
-		blendLocked = true;
+    public static void restoreBlend() {
+        if (!overrideHeld) {
+            return;
+        }
 
-		for (int i = 0; i < bufferOverrideCount; i++) {
-			final int idx = bufferOverrideIndices[i];
-			if (bufferOverrideIsDisable[i]) {
-				RenderSystem.disableBufferBlend(idx);
-			} else {
-				final BlendState s = bufferOverrideStates[i];
-				RenderSystem.enableBufferBlend(idx);
-				RenderSystem.blendFuncSeparatei(idx, s.getSrcRgb(), s.getDstRgb(), s.getSrcAlpha(), s.getDstAlpha());
-			}
-		}
-	}
+        hasGlobalOverride = false;
+        hasDeferredChanges = false;
+        bufferOverrideCount = 0;
+        blendLocked = false;
 
-	public static void restoreBlend() {
-		if (!blendLocked) {
-			return;
-		}
+        applyVanilla();
+        overrideHeld = false;
+    }
 
-		blendLocked = false;
-		hasDeferredChanges = false;
-		bufferOverrideCount = 0;
+    private static void applyVanilla() {
+        final boolean wasLocked = blendLocked;
+        blendLocked = false;
+        try {
+            if (vanillaBlendEnable) {
+                GLSMBlend.enableBlend();
+            } else {
+                GLSMBlend.disableBlend();
+            }
+            GLSMBlend.tryBlendFuncSeparate(vanillaBlend.getSrcRgb(), vanillaBlend.getDstRgb(), vanillaBlend.getSrcAlpha(), vanillaBlend.getDstAlpha());
+        } finally {
+            blendLocked = wasLocked;
+        }
+    }
 
-		if (originalBlendEnable) {
-            GLStateManager.enableBlend();
-		} else {
-            GLStateManager.disableBlend();
-		}
+    public static final VanillaBooleanLayer ENABLE_LAYER = new VanillaBooleanLayer() {
+        @Override
+        public boolean isOverrideHeld() {
+            return overrideHeld;
+        }
 
-        GLStateManager.tryBlendFuncSeparate(originalBlend.getSrcRgb(), originalBlend.getDstRgb(), originalBlend.getSrcAlpha(), originalBlend.getDstAlpha());
-	}
+        @Override
+        public boolean getVanilla() {
+            return vanillaBlendEnable;
+        }
+
+        @Override
+        public void setVanilla(boolean enabled) {
+            deferBlendModeToggle(enabled);
+        }
+    };
+
+    public static final VanillaStateLayer<BlendState> FUNC_LAYER = new VanillaStateLayer<>() {
+        @Override
+        public boolean isOverrideHeld() {
+            return overrideHeld;
+        }
+
+        @Override
+        public void readVanilla(BlendState into) {
+            into.setAll(vanillaBlend.getSrcRgb(), vanillaBlend.getDstRgb(), vanillaBlend.getSrcAlpha(), vanillaBlend.getDstAlpha());
+        }
+
+        @Override
+        public void writeVanilla(BlendState from) {
+            deferBlendFunc(from.getSrcRgb(), from.getDstRgb(), from.getSrcAlpha(), from.getDstAlpha());
+        }
+    };
 }

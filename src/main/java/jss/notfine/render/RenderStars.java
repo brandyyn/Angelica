@@ -1,6 +1,7 @@
 package jss.notfine.render;
 
 
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import jss.notfine.core.Settings;
 import jss.util.RandomXoshiro256StarStar;
 import net.minecraft.client.renderer.RenderGlobal;
@@ -12,9 +13,9 @@ public class RenderStars {
     //private static final ResourceLocation locationStarsPng = new ResourceLocation("textures/colormap/stars.png");
 
     public static void reloadStarRenderList(RenderGlobal render) {
-        GL11.glNewList(render.starGLCallList, GL11.GL_COMPILE);
+        GLSMDraws.glNewList(render.starGLCallList, GL11.GL_COMPILE);
         renderStars();
-        GL11.glEndList();
+        GLSMDraws.glEndList();
     }
 
     public static void renderStars() {

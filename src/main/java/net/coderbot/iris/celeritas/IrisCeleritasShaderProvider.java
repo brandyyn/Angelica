@@ -2,9 +2,10 @@ package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.rendering.celeritas.BlockRenderLayer;
 import com.gtnewhorizons.angelica.rendering.celeritas.api.IrisShaderProvider;
-import com.gtnewhorizons.angelica.rendering.celeritas.iris.IrisExtendedChunkVertexType;
+import com.gtnewhorizons.angelica.rendering.celeritas.TerrainVertexFormats;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.block.Block;
 import org.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -17,8 +18,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Map;
 
 public class IrisCeleritasShaderProvider implements IrisShaderProvider {
-    private static final IrisExtendedChunkVertexType EXTENDED_VERTEX_TYPE = new IrisExtendedChunkVertexType();
-
     private final IrisCeleritasChunkProgramOverrides overrides = new IrisCeleritasChunkProgramOverrides();
     private RenderPassConfiguration<?> renderPassConfiguration;
 
@@ -39,7 +38,7 @@ public class IrisCeleritasShaderProvider implements IrisShaderProvider {
 
     @Override
     @Nullable
-    public GlProgram<? extends ChunkShaderInterface> getShaderOverride(TerrainRenderPass pass) {
+    public GlProgram<ChunkShaderInterface> getShaderOverride(TerrainRenderPass pass) {
         if (!isShadersEnabled() || renderPassConfiguration == null) {
             return null;
         }
@@ -49,7 +48,7 @@ public class IrisCeleritasShaderProvider implements IrisShaderProvider {
     @Override
     public ChunkVertexType getVertexType(ChunkVertexType defaultType) {
         if (isShadersEnabled() && BlockRenderingSettings.INSTANCE.shouldUseExtendedVertexFormat()) {
-            return EXTENDED_VERTEX_TYPE;
+            return TerrainVertexFormats.forShaders();
         }
         return defaultType;
     }
@@ -67,6 +66,25 @@ public class IrisCeleritasShaderProvider implements IrisShaderProvider {
 
     public void deleteShaders() {
         overrides.deleteShaders();
+    }
+
+    public void prepareTerrainPrograms(CeleritasTerrainPipeline pipeline) {
+        if (pipeline == null) {
+            overrides.deleteShaders();
+            return;
+        }
+        overrides.prepareShaders(pipeline);
+    }
+
+    // A separate overrides instance, so the terrain programs in use are left alone
+    public void compileTerrainPrograms(CeleritasTerrainPipeline pipeline) {
+        if (pipeline == null) return;
+        final IrisCeleritasChunkProgramOverrides scratch = new IrisCeleritasChunkProgramOverrides();
+        try {
+            scratch.createShaders(pipeline, TerrainVertexFormats.forShaders());
+        } finally {
+            scratch.deleteShaders();
+        }
     }
 
     public IrisCeleritasChunkProgramOverrides getOverrides() {

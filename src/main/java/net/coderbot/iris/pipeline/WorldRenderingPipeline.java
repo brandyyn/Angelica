@@ -8,12 +8,13 @@ import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.gbuffer_overrides.state.RenderTargetStateListener;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.minecraft.client.renderer.EntityRenderer;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.OptionalInt;
@@ -30,12 +31,18 @@ public interface WorldRenderingPipeline {
 	void setPhase(WorldRenderingPhase phase);
 	void setInputs(InputAvailability availability);
 	void setSpecialCondition(SpecialCondition special);
+	void setDeclaredTranslucency(@Nullable Boolean translucent);
 	RenderTargetStateListener getRenderTargetStateListener();
 
 	int getCurrentNormalTexture();
 	int getCurrentSpecularTexture();
 
 	void onBindTexture(int id);
+
+	/** Re-bind the program/framebuffer for the currently-active Pass, if any. */
+	void rebindCurrentPass();
+
+	default void onEntityRenderBoundary() {}
 
 	void beginHand();
 
@@ -49,6 +56,9 @@ public interface WorldRenderingPipeline {
 
 	boolean shouldDisableVanillaEntityShadows();
 	boolean shouldDisableDirectionalShading();
+	default boolean shouldDisableFrustumCulling() { return false; }
+	default boolean shouldDisableOcclusionCulling() { return false; }
+	boolean supportsEndFlash();
 	CloudSetting getCloudSetting();
 	boolean shouldRenderUnderwaterOverlay();
 	boolean shouldRenderVignette();

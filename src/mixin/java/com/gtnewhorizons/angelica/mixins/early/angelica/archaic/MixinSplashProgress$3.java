@@ -18,13 +18,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import static com.gtnewhorizons.angelica.glsm.GLSMEnable.glDisable;
+import static com.gtnewhorizons.angelica.glsm.GLSMEnable.glEnable;
+import static com.gtnewhorizons.angelica.glsm.GLSMMatrices.glPopMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLSMMatrices.glPushMatrix;
+import static com.gtnewhorizons.angelica.glsm.GLSMMatrices.glScalef;
+import static com.gtnewhorizons.angelica.glsm.GLSMMatrices.glTranslatef;
 import static org.lwjgl.opengl.GL11.GL_TEXTURE_2D;
-import static org.lwjgl.opengl.GL11.glDisable;
-import static org.lwjgl.opengl.GL11.glEnable;
-import static org.lwjgl.opengl.GL11.glPopMatrix;
-import static org.lwjgl.opengl.GL11.glPushMatrix;
-import static org.lwjgl.opengl.GL11.glScalef;
-import static org.lwjgl.opengl.GL11.glTranslatef;
 
 @SuppressWarnings("deprecation")
 @Mixin(targets = { "cpw/mods/fml/client/SplashProgress$3" })

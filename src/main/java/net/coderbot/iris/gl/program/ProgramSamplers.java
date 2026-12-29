@@ -2,7 +2,7 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.gl.sampler.GlSampler;
@@ -11,7 +11,7 @@ import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.TextureAccess;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import org.lwjgl.opengl.GL13;
 
@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 public class ProgramSamplers {
 	private static ProgramSamplers active;
@@ -39,30 +40,32 @@ public class ProgramSamplers {
 
 		active = this;
 
-		if (initializer != null) {
-			for (GlUniform1iCall call : initializer) {
-				RenderSystem.uniform1i(call.getLocation(), call.getValue());
+		int activeTexture = GLSMTextures.getActiveTextureUnit();
+		try {
+			if (initializer != null) {
+				for (GlUniform1iCall call : initializer) {
+					RenderSystem.uniform1i(call.getLocation(), call.getValue());
+				}
+
+				initializer = null;
 			}
 
-			initializer = null;
+			for (int i = 0, n = samplerBindings.size(); i < n; i++) {
+				samplerBindings.get(i).update();
+			}
+		} catch (RuntimeException | Error e) {
+			clearActiveSamplers();
+			throw e;
+		} finally {
+			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
 		}
-
-		// We need to keep the active texture intact, since if we mess it up
-		// in the middle of RenderType setup, bad things will happen.
-		int activeTexture = GLStateManager.getActiveTextureUnit();
-
-		for (SamplerBinding samplerBinding : samplerBindings) {
-			samplerBinding.update();
-		}
-
-		GLStateManager.glActiveTexture(GL13.GL_TEXTURE0 + activeTexture);
 	}
 
 	public void removeListeners() {
 		active = null;
 
-		for (ValueUpdateNotifier notifier : notifiersToReset) {
-			notifier.setListener(null);
+		for (int i = 0, n = notifiersToReset.size(); i < n; i++) {
+			notifiersToReset.get(i).setListener(null);
 		}
 	}
 
@@ -70,6 +73,7 @@ public class ProgramSamplers {
 		if (active != null) {
 			active.removeListeners();
 		}
+		RenderSystem.unbindAllSamplers();
 	}
 
 	public static Builder builder(int program, Set<Integer> reservedTextureUnits) {
@@ -82,6 +86,12 @@ public class ProgramSamplers {
 
 	public static CustomTextureSamplerInterceptor customTextureSamplerInterceptor(SamplerHolder samplerHolder, Object2ObjectMap<String, TextureAccess> customTextureIds, ImmutableSet<Integer> flippedAtLeastOnceSnapshot) {
 		return new CustomTextureSamplerInterceptor(samplerHolder, customTextureIds, flippedAtLeastOnceSnapshot);
+	}
+
+	public static final class OutOfTextureUnitsException extends IllegalStateException {
+		private OutOfTextureUnitsException(String message) {
+			super(message);
+		}
 	}
 
 	public static final class Builder implements SamplerHolder {
@@ -148,31 +158,30 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, Supplier<GlSampler> sampler, String... names) {
 			if (nextUnit != 0) {
 				// TODO: Relax this restriction!
 				throw new IllegalStateException("Texture unit 0 is already used.");
-			}
-
-			if (notifier != null) {
-				notifiersToReset.add(notifier);
 			}
 
 			return addDynamicSampler(type, texture, sampler, true, notifier, names);
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, String... names) {
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, Supplier<GlSampler> sampler, String... names) {
 			return addDynamicSampler(type, texture, sampler, false, null, names);
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			notifiersToReset.add(notifier);
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, Supplier<GlSampler> sampler, String... names) {
 			return addDynamicSampler(type, texture, sampler, false, notifier, names);
 		}
 
-		private boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, boolean used, ValueUpdateNotifier notifier, String... names) {
+		private boolean addDynamicSampler(TextureType type, IntSupplier texture, Supplier<GlSampler> sampler, boolean used, ValueUpdateNotifier notifier, String... names) {
+			if (notifier != null) {
+				notifiersToReset.add(notifier);
+			}
+
 			for (String name : names) {
 				int location = RenderSystem.getUniformLocation(program, name);
 
@@ -183,7 +192,7 @@ public class ProgramSamplers {
 
 				// Make sure that we aren't out of texture units.
 				if (remainingUnits <= 0) {
-					throw new IllegalStateException("No more available texture units while activating sampler " + name);
+					throw new OutOfTextureUnitsException("No more available texture units while activating sampler " + name);
 				}
 
 				// Set up this sampler uniform to use this particular texture unit.
@@ -236,26 +245,22 @@ public class ProgramSamplers {
 			this.deactivatedOverrides = deactivatedOverrides.build();
 		}
 
-		private IntSupplier getOverride(IntSupplier existing, String... names) {
+		private TextureAccess getOverride(String... names) {
 			for (String name : names) {
 				if (customTextureIds.containsKey(name) && !deactivatedOverrides.contains(name)) {
-					return customTextureIds.get(name).getTextureId();
+					return customTextureIds.get(name);
 				}
 			}
 
-			return existing;
+			return null;
 		}
 
 		@Override
 		public void addExternalSampler(int textureUnit, String... names) {
-			IntSupplier override = getOverride(null, names);
+			TextureAccess override = getOverride(names);
 
 			if (override != null) {
-				if (textureUnit == 0) {
-					samplerHolder.addDefaultSampler(override, names);
-				} else {
-					samplerHolder.addDynamicSampler(override, names);
-				}
+				addOverride(override, textureUnit == 0, names);
 			} else {
 				samplerHolder.addExternalSampler(textureUnit, names);
 			}
@@ -267,21 +272,34 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			return samplerHolder.addDefaultSampler(type, texture, notifier, sampler, names);
+		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, Supplier<GlSampler> sampler, String... names) {
+			return addSampler(type, texture, notifier, sampler, true, names);
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			return samplerHolder.addDynamicSampler(type, texture, sampler, names);
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, Supplier<GlSampler> sampler, String... names) {
+			return addSampler(type, texture, null, sampler, false, names);
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			return samplerHolder.addDynamicSampler(type, texture, notifier, sampler, names);
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, Supplier<GlSampler> sampler, String... names) {
+			return addSampler(type, texture, notifier, sampler, false, names);
+		}
+
+		private boolean addSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, Supplier<GlSampler> sampler, boolean defaultSampler, String... names) {
+			final TextureAccess override = getOverride(names);
+			if (override != null) {
+				return addOverride(override, defaultSampler, names);
+			}
+			return defaultSampler
+				? samplerHolder.addDefaultSampler(type, texture, notifier, sampler, names)
+				: samplerHolder.addDynamicSampler(type, texture, notifier, sampler, names);
+		}
+
+		private boolean addOverride(TextureAccess override, boolean defaultSampler, String... names) {
+			return defaultSampler
+				? samplerHolder.addDefaultSampler(override.getType(), override.getTextureId(), null, null, names)
+				: samplerHolder.addDynamicSampler(override.getType(), override.getTextureId(), null, names);
 		}
 	}
 }

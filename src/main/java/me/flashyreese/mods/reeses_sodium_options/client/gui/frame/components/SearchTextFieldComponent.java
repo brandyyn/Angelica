@@ -14,8 +14,8 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.util.ChatAllowedCharacters;
 import net.minecraft.util.MathHelper;
+import com.gtnewhorizons.angelica.mixins.hooks.TextHighlightHooks;
 import org.lwjgl.input.Keyboard;
-import org.lwjgl.opengl.GL11;
 
 import java.util.HashSet;
 import java.util.List;
@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 public class SearchTextFieldComponent extends AbstractWidget {
-    protected final Dim2i dim;
+    @Getter protected final Dim2i dim;
     protected final List<OptionPage> pages;
     private final FontRenderer textRenderer = Minecraft.getMinecraft().fontRenderer;
     private final Predicate<String> textPredicate = Objects::nonNull;
@@ -92,11 +92,7 @@ public class SearchTextFieldComponent extends AbstractWidget {
             return;
         }
         if (!this.isFocused() && this.text.isEmpty()) {
-            final String key = "rso.search_bar_empty";
-            String text = I18n.format(key);
-            if (text.equals(key))
-                text = "Search options...";
-            this.textRenderer.drawString(text, this.dim.getOriginX() + 6, this.dim.getOriginY() + 6, 0xFFAAAAAA);
+            this.textRenderer.drawString(I18n.format("rso.search_bar_empty"), this.dim.getOriginX() + 6, this.dim.getOriginY() + 6, 0xFFAAAAAA);
         }
 
         drawRect(this.dim.getOriginX(), this.dim.getOriginY(), this.dim.getLimitX(), this.dim.getLimitY(), this.isFocused() ? 0xE0000000 : 0x90000000);
@@ -158,6 +154,11 @@ public class SearchTextFieldComponent extends AbstractWidget {
         return this.isFocused();
     }
 
+    @Override
+    public boolean isMouseOver(double mouseX, double mouseY) {
+        return this.dim.containsCursor(mouseX, mouseY);
+    }
+
     private void drawSelectionHighlight(int x1, int y1, int x2, int y2) {
         int i;
         if (x1 < x2) {
@@ -176,13 +177,7 @@ public class SearchTextFieldComponent extends AbstractWidget {
         if (x1 > this.dim.getOriginX() + this.dim.getWidth()) {
             x1 = this.dim.getOriginX() + this.dim.getWidth();
         }
-        GL11.glEnable(GL11.GL_COLOR_LOGIC_OP);
-        GL11.glLogicOp(GL11.GL_OR_REVERSE);
-
-        drawRect(x1, y1, x2, y2, -0xFFFF01);
-
-        GL11.glDisable(GL11.GL_COLOR_LOGIC_OP);
-
+        TextHighlightHooks.draw(x1, y1, x2, y2);
     }
 
     private int getMaxLength() {

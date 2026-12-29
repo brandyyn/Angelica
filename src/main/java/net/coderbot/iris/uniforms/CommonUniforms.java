@@ -1,13 +1,19 @@
 package net.coderbot.iris.uniforms;
 
-import com.gtnewhorizons.angelica.config.AngelicaConfig;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMFog;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
-import com.gtnewhorizons.angelica.glsm.texture.TextureTracker;
+import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
+import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import com.gtnewhorizons.angelica.mixins.interfaces.EntityRendererAccessor;
+import me.jellysquid.mods.sodium.client.gui.SodiumGameOptions;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gl.state.FogMode;
+import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.uniform.DynamicUniformHolder;
 import net.coderbot.iris.gl.uniform.UniformHolder;
@@ -18,6 +24,7 @@ import net.coderbot.iris.uniforms.transforms.SmoothedFloat;
 import net.coderbot.iris.uniforms.transforms.SmoothedVec2f;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ActiveRenderInfo;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.Entity;
@@ -39,8 +46,14 @@ import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.ONCE;
 public final class CommonUniforms {
 	private static final Minecraft client = Minecraft.getMinecraft();
 	private static final Vector2i ZERO_VECTOR_2i = new Vector2i();
-	private static final Vector4i ZERO_VECTOR_4i = new Vector4i(0, 0, 0, 0);
 	private static final Vector3d ZERO_VECTOR_3d = new Vector3d();
+
+	// Scratch vectors for push-notified suppliers -- GL thread only, never escapes
+	private static final Vector2i scratch2i = new Vector2i();
+	private static final Vector4i scratch4i = new Vector4i();
+
+	private static int cachedEyeFluidFrame = -1;
+	private static int cachedEyeFluid;
 
 	private CommonUniforms() {
 		// no construction allowed
@@ -51,13 +64,13 @@ public final class CommonUniforms {
         ViewportUniforms.addViewportUniforms(uniforms);
         WorldTimeUniforms.addWorldTimeUniforms(uniforms);
         SystemTimeUniforms.addSystemTimeUniforms(uniforms);
-		BiomeUniforms.addBiomeUniforms(uniforms);
+		BiomeUniforms.addBiomeUniforms(uniforms, idMap.hasLegacySection());
         new CelestialUniforms(directives.getSunPathRotation()).addCelestialUniforms(uniforms);
-        IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms);
+        IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms, updateNotifier);
         IdMapUniforms.addIdMapUniforms(updateNotifier, uniforms, idMap, directives.isOldHandLight());
         MatrixUniforms.addMatrixUniforms(uniforms, directives);
 
-        if (AngelicaConfig.enableHardcodedCustomUniforms) {
+        if (Iris.hardcodedCustomUniforms) {
             HardcodedCustomUniforms.addHardcodedCustomUniforms(uniforms, updateNotifier);
         }
 
@@ -70,36 +83,43 @@ public final class CommonUniforms {
         IdMapUniforms.addEntityIdMapUniforms(uniforms);
 		FogUniforms.addFogUniforms(uniforms, fogMode);
 		IrisInternalUniforms.addFogUniforms(uniforms, fogMode);
+		IrisInternalUniforms.addWeatherUniforms(uniforms);
 
 		uniforms.uniform2i("atlasSize", () -> {
-			final int glId = GLStateManager.getBoundTextureForServerState(0);
+			final int glId = GLSMTextures.getBoundTextureForServerState(0);
 
 			final AbstractTexture texture = TextureTracker.INSTANCE.getTexture(glId);
 			if (texture instanceof TextureMap) {
 				final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(glId);
-				return new Vector2i(info.getWidth(), info.getHeight());
+				return scratch2i.set(info.getWidth(), info.getHeight());
 			}
 
-			return ZERO_VECTOR_2i;
-		}, ValueUpdateNotifier.NONE);
+			return scratch2i.set(0, 0);
+		}, StateUpdateNotifiers.bindTextureNotifier);
 
 		uniforms.uniform2i("gtextureSize", () -> {
-			final int glId = GLStateManager.getBoundTextureForServerState(0);
+			final int glId = GLSMTextures.getBoundTextureForServerState(0);
 
 			final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(glId);
-			return new Vector2i(info.getWidth(), info.getHeight());
+			return scratch2i.set(info.getWidth(), info.getHeight());
 
-		}, ValueUpdateNotifier.NONE);
+		}, StateUpdateNotifiers.bindTextureNotifier);
+
+		uniforms.uniform1i("gtextureId", () -> GLSMTextures.getBoundTextureForServerState(0),
+			StateUpdateNotifiers.bindTextureNotifier);
+
+		uniforms.uniform1i("textureReloadCount", CapturedRenderingState.INSTANCE::getTextureReloadCount,
+			CapturedRenderingState.INSTANCE.getTextureReloadNotifier());
 
 		uniforms.uniform4i("blendFunc", () -> {
-            if(GLStateManager.getBlendMode().isEnabled()) {
-                final BlendState blend = GLStateManager.getBlendState();
-                return new Vector4i(blend.getSrcRgb(), blend.getDstRgb(), blend.getSrcAlpha(), blend.getDstAlpha());
+            if(GLSMBlend.getBlendMode().isEnabled()) {
+                final BlendState blend = GLSMBlend.getBlendState();
+                return scratch4i.set(blend.getSrcRgb(), blend.getDstRgb(), blend.getSrcAlpha(), blend.getDstAlpha());
             }
-            return ZERO_VECTOR_4i;
-		}, ValueUpdateNotifier.NONE);
+            return scratch4i.set(0, 0, 0, 0);
+		}, StateUpdateNotifiers.blendFuncNotifier);
 
-		uniforms.uniform1i("renderStage", () -> GbufferPrograms.getCurrentPhase().ordinal(), ValueUpdateNotifier.NONE);
+		uniforms.uniform1i("renderStage", () -> GbufferPrograms.getCurrentPhase().ordinal(), StateUpdateNotifiers.phaseChangeNotifier);
 
         uniforms.uniform4f("entityColor", CapturedRenderingState.INSTANCE::getCurrentEntityColor, CapturedRenderingState.INSTANCE.getEntityColorNotifier());
 
@@ -111,6 +131,7 @@ public final class CommonUniforms {
 		final SmoothedVec2f eyeBrightnessSmooth = new SmoothedVec2f(directives.getEyeBrightnessHalfLife(), directives.getEyeBrightnessHalfLife(), CommonUniforms::getEyeBrightness, updateNotifier);
 
         uniforms
+            .uniform1f(ONCE, "pi", () -> (float) Math.PI)
             .uniform1f(ONCE, "darknessFactor", () -> 0.0F) // This is PER_FRAME in modern, it is an effect added by The Warden. We're just setting to 0 because 1.7.10 doesn't have it.
             .uniform1f(ONCE, "darknessLightFactor", () -> 0.0F) // Warden darkness current light factor - 1.7.10 doesn't have it so hardcode to 0
 			.uniform1b(PER_FRAME, "hideGUI", () -> client.gameSettings.hideGUI)
@@ -129,6 +150,8 @@ public final class CommonUniforms {
 			// just a dummy value for shaders where entityColor isn't supplied through a vertex attribute (and thus is
 			// not available) - suppresses warnings. See AttributeShaderTransformer for the actual entityColor code.
             .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
+            .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
+			.uniform1i(PER_FRAME, "anisotropicFiltering", () -> SodiumGameOptions.effectiveTextureFilterMode().usesAnisotropy() ? SodiumGameOptions.resolvedAnisotropicFiltering() : 0)
 			.uniform2i(PER_FRAME, "eyeBrightness", CommonUniforms::getEyeBrightness)
 			.uniform2i(PER_FRAME, "eyeBrightnessSmooth", () -> {
 				final Vector2f smoothed = eyeBrightnessSmooth.get();
@@ -137,7 +160,10 @@ public final class CommonUniforms {
 			.uniform1f(PER_TICK, "rainStrength", CommonUniforms::getRainStrength)
 			.uniform1f(PER_TICK, "wetness", new SmoothedFloat(directives.getWetnessHalfLife(), directives.getDrynessHalfLife(), CommonUniforms::getRainStrength, updateNotifier))
 			.uniform3d(PER_FRAME, "skyColor", CommonUniforms::getSkyColor)
-			.uniform3d(PER_FRAME, "fogColor", GLStateManager::getFogColor);
+			.uniform3d(PER_FRAME, "fogColor", GLSMFog::getFogColor)
+			.uniform1f(PER_FRAME, "dhFarPlane", DHCompat::getFarPlane)
+			.uniform1f(PER_FRAME, "dhNearPlane", DHCompat::getNearPlane)
+			.uniform1i(PER_FRAME, "dhRenderDistance", DHCompat::getRenderDistance);
 	}
 
     private static boolean isOnGround() {
@@ -251,14 +277,19 @@ public final class CommonUniforms {
 	}
 
 	static int isEyeInWater() {
-        if (client.gameSettings.thirdPersonView == 0 && !client.renderViewEntity.isPlayerSleeping()) {
-            if (client.thePlayer.isInsideOfMaterial(Material.water))
-			return 1;
-            else if (client.thePlayer.isInsideOfMaterial(Material.lava))
-			return 2;
-        }
-			return 0;
+		final int frame = SystemTimeUniforms.COUNTER.getAsInt();
+		if (frame != cachedEyeFluidFrame) {
+			cachedEyeFluidFrame = frame;
+			cachedEyeFluid = getEyeFluid();
 		}
+		return cachedEyeFluid;
+	}
+
+	private static int getEyeFluid() {
+		final Material material = ActiveRenderInfo.getBlockAtEntityViewpoint(client.theWorld, client.renderViewEntity, CapturedRenderingState.INSTANCE.getTickDelta()).getMaterial();
+		if (material == Material.water) return 1;
+		return material == Material.lava && !GameModeUtil.isSpectator() ? 2 : 0;
+	}
 
 	static {
 		GbufferPrograms.init();

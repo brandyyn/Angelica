@@ -7,13 +7,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+
 public class AngelicaRenderQueue {
-    private static final Thread MAIN_THREAD = Thread.currentThread();
     private static final Queue<Runnable> TASKS = new ConcurrentLinkedQueue<>();
 
     // Metrics
     private static volatile int lastFrameTasksRan = 0;
     private static volatile long lastFrameTimeNs = 0;
+    private static volatile long lastFrameLongestTaskNs = 0;
 
     public static int getQueueDepth() {
         return TASKS.size();
@@ -27,22 +29,36 @@ public class AngelicaRenderQueue {
         return lastFrameTimeNs;
     }
 
-    public static void recordFrameStats(int tasksRan, long timeNs) {
+    public static long getLastFrameLongestTaskNs() {
+        return lastFrameLongestTaskNs;
+    }
+
+    public static void recordFrameStats(int tasksRan, long timeNs, long longestTaskNs) {
         lastFrameTasksRan = tasksRan;
         lastFrameTimeNs = timeNs;
+        lastFrameLongestTaskNs = longestTaskNs;
     }
 
     private static final Executor EXECUTOR = (runnable) -> {
-        if(Thread.currentThread() == MAIN_THREAD) {
+        if(GLStateManager.isMainThread()) {
             runnable.run();
         } else {
             TASKS.add(runnable);
-            LockSupport.unpark(MAIN_THREAD);
+            LockSupport.unpark(GLStateManager.getMainThread());
         }
     };
 
     public static Executor executor() {
         return EXECUTOR;
+    }
+
+    public static void submit(Runnable runnable) {
+        TASKS.add(runnable);
+        LockSupport.unpark(GLStateManager.getMainThread());
+    }
+
+    public static void remove(Runnable runnable) {
+        TASKS.removeIf(t -> t == runnable);
     }
 
     public static int processTasks(int max) {

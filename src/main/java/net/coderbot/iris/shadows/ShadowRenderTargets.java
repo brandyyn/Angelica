@@ -1,19 +1,26 @@
 package net.coderbot.iris.shadows;
 
 import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
-import net.coderbot.iris.gl.texture.DepthBufferFormat;
+import com.gtnewhorizons.angelica.glsm.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelType;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
+
+import java.nio.ByteBuffer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +32,7 @@ public class ShadowRenderTargets {
 	private final DepthTexture noTranslucents;
 	private final GlFramebuffer depthSourceFb;
 	private final GlFramebuffer noTranslucentsDestFb;
+	private final DepthCopyStrategy copyStrategy = DepthCopyStrategy.fastest(false);
 	private final boolean[] flipped;
 
 	private final List<GlFramebuffer> ownedFramebuffers;
@@ -32,8 +40,15 @@ public class ShadowRenderTargets {
 
 	private boolean fullClearRequired;
 	private boolean translucentDepthDirty;
+	private DepthTexture terrainDepthCache;
+	private GlFramebuffer terrainDepthCacheFb;
+	private int[] terrainColorCache;
+	private GlFramebuffer[] terrainColorSrcFb;
+	private GlFramebuffer[] terrainColorCacheFb;
+	private boolean terrainSnapshotValid;
 	private final boolean[] hardwareFiltered;
 	private final boolean[] linearFiltered;
+	private final boolean[] mipped;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
 
@@ -47,6 +62,7 @@ public class ShadowRenderTargets {
 		flipped = new boolean[size];
 		hardwareFiltered = new boolean[shadowDirectives.getDepthSamplingSettings().size()];
 		linearFiltered = new boolean[shadowDirectives.getDepthSamplingSettings().size()];
+		mipped = new boolean[shadowDirectives.getDepthSamplingSettings().size()];
 		buffersToBeCleared = new IntArrayList();
 
 		this.mainDepth = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
@@ -58,6 +74,7 @@ public class ShadowRenderTargets {
 		for (int i = 0; i < shadowDirectives.getDepthSamplingSettings().size(); i++) {
 			this.hardwareFiltered[i] = shadowDirectives.getDepthSamplingSettings().get(i).getHardwareFiltering();
 			this.linearFiltered[i] = !shadowDirectives.getDepthSamplingSettings().get(i).getNearest();
+			this.mipped[i] = shadowDirectives.getDepthSamplingSettings().get(i).getMipmap();
 		}
 
 		// NB: Make sure all buffers are cleared so that they don't contain undefined
@@ -92,6 +109,7 @@ public class ShadowRenderTargets {
 		}
 
 		fullClearRequired = true;
+		terrainSnapshotValid = false;
 	}
 
 	public void createIfEmpty(int index) {
@@ -127,6 +145,17 @@ public class ShadowRenderTargets {
 
 		mainDepth.destroy();
 		noTranslucents.destroy();
+		if (terrainDepthCache != null) {
+			terrainDepthCache.destroy();
+			terrainDepthCache = null;
+		}
+		if (terrainColorCache != null) {
+			for (int tex : terrainColorCache) {
+				if (tex != 0) GLSMTextures.glDeleteTextures(tex);
+			}
+			terrainColorCache = null;
+		}
+		terrainSnapshotValid = false;
 	}
 
 	public int getRenderTargetCount() {
@@ -159,9 +188,69 @@ public class ShadowRenderTargets {
 			RenderSystem.blitFramebuffer(depthSourceFb.getId(), noTranslucentsDestFb.getId(), 0, 0, resolution, resolution,
 				0, 0, resolution, resolution, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
 		} else {
-			DepthCopyStrategy.fastest(false).copy(depthSourceFb, mainDepth.getTextureId(), noTranslucentsDestFb, noTranslucents.getTextureId(),
+			copyStrategy.copy(depthSourceFb, mainDepth.getTextureId(), noTranslucentsDestFb, noTranslucents.getTextureId(),
 				resolution, resolution);
 		}
+	}
+
+	public boolean isTerrainSnapshotValid() {
+		return terrainSnapshotValid;
+	}
+
+	public void discardTerrainSnapshot() {
+		terrainSnapshotValid = false;
+	}
+
+	public void captureTerrainSnapshot() {
+		ensureTerrainCaches();
+		copyStrategy.copy(depthSourceFb, mainDepth.getTextureId(), null, terrainDepthCache.getTextureId(), resolution, resolution);
+		for (int i = 0; i < targets.length; i++) {
+			if (targets[i] == null) continue;
+			copyStrategy.copy(terrainColorSrcFb[i], targets[i].getMainTexture(), null, terrainColorCache[i], resolution, resolution);
+		}
+		terrainSnapshotValid = true;
+	}
+
+	public void restoreTerrainSnapshot() {
+		copyStrategy.copy(terrainDepthCacheFb, terrainDepthCache.getTextureId(), null, mainDepth.getTextureId(), resolution, resolution);
+		for (int i = 0; i < targets.length; i++) {
+			if (targets[i] == null || terrainColorCacheFb == null || terrainColorCacheFb[i] == null) continue;
+			copyStrategy.copy(terrainColorCacheFb[i], terrainColorCache[i], null, targets[i].getMainTexture(), resolution, resolution);
+		}
+	}
+
+	private void ensureTerrainCaches() {
+		if (terrainDepthCache == null) {
+			terrainDepthCache = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
+			terrainDepthCacheFb = new GlFramebuffer();
+			ownedFramebuffers.add(terrainDepthCacheFb);
+			terrainDepthCacheFb.addDepthAttachment(terrainDepthCache.getTextureId());
+		}
+		if (terrainColorCache == null) {
+			terrainColorCache = new int[targets.length];
+			terrainColorSrcFb = new GlFramebuffer[targets.length];
+			terrainColorCacheFb = new GlFramebuffer[targets.length];
+		}
+		for (int i = 0; i < targets.length; i++) {
+			if (targets[i] == null || terrainColorCache[i] != 0) continue;
+			terrainColorCache[i] = createCacheTexture(formats[i]);
+			terrainColorSrcFb[i] = new GlFramebuffer();
+			ownedFramebuffers.add(terrainColorSrcFb[i]);
+			terrainColorSrcFb[i].addColorAttachment(0, targets[i].getMainTexture());
+			terrainColorCacheFb[i] = new GlFramebuffer();
+			ownedFramebuffers.add(terrainColorCacheFb[i]);
+			terrainColorCacheFb[i].addColorAttachment(0, terrainColorCache[i]);
+		}
+	}
+
+	private int createCacheTexture(InternalTextureFormat format) {
+		final int tex = GLSMTextures.glGenTextures();
+		RenderSystem.texImage2D(tex, GL11.GL_TEXTURE_2D, 0, format.getGlFormat(), resolution, resolution, 0, format.getPixelFormat().getGlFormat(), PixelType.UNSIGNED_BYTE.getGlFormat(), (ByteBuffer) null);
+		RenderSystem.texParameteri(tex, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+		RenderSystem.texParameteri(tex, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+		RenderSystem.texParameteri(tex, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+		RenderSystem.texParameteri(tex, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+		return tex;
 	}
 
 	public boolean isFullClearRequired() {
@@ -202,6 +291,20 @@ public class ShadowRenderTargets {
 		// attachment no matter what.
 		framebuffer.addColorAttachment(0, getOrCreate(0).getMainTexture());
 		framebuffer.noDrawBuffers();
+
+		return framebuffer;
+	}
+
+	public GlFramebuffer createDHFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+		if (drawBuffers.length == 0) {
+			return createEmptyFramebuffer();
+		}
+
+		ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+
+		GlFramebuffer framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
+
+		framebuffer.addDepthAttachment(mainDepth.getTextureId());
 
 		return framebuffer;
 	}
@@ -269,8 +372,11 @@ public class ShadowRenderTargets {
 		framebuffer.drawBuffers(actualDrawBuffers);
 		framebuffer.readBuffer(0);
 
-		if (!framebuffer.isComplete()) {
-			throw new IllegalStateException("Unexpected error while creating framebuffer");
+		if (GLSMFramebuffer.framebufferCompletenessIsMeaningful()) {
+			final int status = framebuffer.getStatus();
+			if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+				throw new IllegalStateException(String.format("Unexpected error while creating shadow framebuffer: glCheckFramebufferStatus=0x%X, resolution=%d, drawBuffers=%d", status, resolution, drawBuffers.length));
+			}
 		}
 
 		return framebuffer;
@@ -286,6 +392,10 @@ public class ShadowRenderTargets {
 
 	public boolean isHardwareFiltered(int i) {
 		return hardwareFiltered[i];
+	}
+
+	public boolean isMipped(int i) {
+		return mipped[i];
 	}
 
 	public boolean isLinearFiltered(int i) {

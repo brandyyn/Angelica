@@ -1,17 +1,31 @@
 package net.coderbot.iris.rendertarget;
 
 import com.google.common.collect.ImmutableSet;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.StateSet;
+import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import lombok.Getter;
+import net.minecraft.client.Minecraft;
+import net.minecraft.profiler.Profiler;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
-import net.coderbot.iris.gl.texture.DepthBufferFormat;
+import net.coderbot.iris.gl.framebuffer.ParityFramebuffer;
+import com.gtnewhorizons.angelica.glsm.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
+import net.coderbot.iris.pipeline.ClearPassCreator;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import org.joml.Vector2i;
+import org.joml.Vector4f;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +33,11 @@ import java.util.Map;
 
 public class RenderTargets {
 	private final RenderTarget[] targets;
+	private final Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> targetSettingsMap;
+	private final PackDirectives packDirectives;
+	@Getter
+	private int createdTargetCount;
+	private boolean destroyed;
 	private int currentDepthTexture;
 	private DepthBufferFormat currentDepthFormat;
 
@@ -31,6 +50,8 @@ public class RenderTargets {
 	private DepthCopyStrategy copyStrategy;
 
 	private final List<GlFramebuffer> ownedFramebuffers;
+	private ParityFlipState parity;
+	private final List<PendingParityFramebuffer> pendingParity = new ArrayList<>();
 
 	private int cachedWidth;
 	private int cachedHeight;
@@ -44,22 +65,12 @@ public class RenderTargets {
 	public RenderTargets(int width, int height,  int depthTexture, int depthBufferVersion, DepthBufferFormat depthFormat, Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> renderTargets, PackDirectives packDirectives) {
         targets = new RenderTarget[renderTargets.size()];
 
-		renderTargets.forEach((index, settings) -> {
-			// TODO: Handle mipmapping?
-			Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
-			// Apply format fallback for opengl versions with limited color-renderable format support (e.g., macOS GL 2.1)
-			var requestedFormat = settings.getInternalFormat();
-			var actualFormat = requestedFormat.getColorRenderableFallback();
-			if (actualFormat != requestedFormat) {
-				Iris.logger.info("Render target {} using fallback format {} (requested {})", index, actualFormat, requestedFormat);
-			}
-			targets[index] = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y)
-					.setInternalFormat(actualFormat)
-					.setPixelFormat(actualFormat.getPixelFormat()).build();
-		});
+		this.targetSettingsMap = renderTargets;
+		this.packDirectives = packDirectives;
 		this.currentDepthTexture = depthTexture;
 		this.currentDepthFormat = depthFormat;
-		this.copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
+		this.copyStrategy = DepthCopyStrategy.fastest(copyDepthFormat().isCombinedStencil());
+		if (Tracy.ENABLED) Tracy.message("depth copy strategy: " + copyStrategy.getClass().getSimpleName());
 
 		this.cachedWidth = width;
 		this.cachedHeight = height;
@@ -73,8 +84,8 @@ public class RenderTargets {
 
 		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
 
-		this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
-		this.noHand = new DepthTexture(width, height, currentDepthFormat);
+		this.noTranslucents = new DepthTexture(width, height, copyDepthFormat());
+		this.noHand = new DepthTexture(width, height, copyDepthFormat());
 
 		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
 		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
@@ -86,13 +97,23 @@ public class RenderTargets {
 		this.handDepthDirty = true;
 	}
 
+	public void markAllDirty() {
+		for (RenderTarget target : targets) {
+			if (target != null) target.markBothDirty();
+		}
+	}
+
 	public void destroy() {
+		destroyed = true;
+
 		for (GlFramebuffer owned : ownedFramebuffers) {
 			owned.destroy();
 		}
 
 		for (RenderTarget target : targets) {
-			target.destroy();
+			if (target != null) {
+				target.destroy();
+			}
 		}
 
 		noTranslucents.destroy();
@@ -103,8 +124,75 @@ public class RenderTargets {
 		return targets.length;
 	}
 
+	@Nullable
 	public RenderTarget get(int index) {
 		return targets[index];
+	}
+
+	public RenderTarget getOrCreate(int index) {
+		createIfUnsure(index);
+
+		return targets[index];
+	}
+
+	public void createIfUnsure(int index) {
+		if (destroyed) {
+			throw new IllegalStateException("Tried to use destroyed RenderTargets");
+		}
+
+		if (targets[index] != null) return;
+
+		if (fullClearRequired) {
+			create(index);
+		} else {
+			createCleared(index);
+		}
+	}
+
+	private void create(int index) {
+		final PackRenderTargetDirectives.RenderTargetSettings settings = targetSettingsMap.get(index);
+		// TODO: Handle mipmapping?
+		final Vector2i dimensions = packDirectives.getTextureScaleOverride(index, cachedWidth, cachedHeight);
+		// Apply format fallback for opengl versions with limited color-renderable format support (e.g., macOS GL 2.1)
+		final var requestedFormat = settings.getInternalFormat();
+		final var actualFormat = requestedFormat.getColorRenderableFallback();
+		if (actualFormat != requestedFormat) {
+			Iris.logger.info("Render target {} using fallback format {} (requested {})", index, actualFormat, requestedFormat);
+		}
+		targets[index] = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y)
+				.setInternalFormat(actualFormat)
+				.setPixelFormat(actualFormat.getPixelFormat()).build();
+		createdTargetCount++;
+	}
+
+	private void createCleared(int index) {
+		final int boundTexture = GLSMTextures.getBoundTextureForServerState();
+		final int drawFramebuffer = GLSMFramebuffer.getDrawFramebuffer();
+		final int readFramebuffer = GLSMFramebuffer.getReadFramebuffer();
+
+		final int saved = GLSMAttribStack.pushState(StateSet.forMask(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_SCISSOR_BIT));
+		GlFramebuffer framebuffer = null;
+		try {
+			create(index);
+
+			framebuffer = new GlFramebuffer();
+			framebuffer.addColorAttachment(0, targets[index].getMainTexture());
+			framebuffer.addColorAttachment(1, targets[index].getAltTexture());
+			framebuffer.drawBuffers(new int[] {0, 1});
+
+			final Vector4f color = ClearPassCreator.getClearColor(index, targetSettingsMap.get(index));
+			framebuffer.bind();
+			GLSMRasterizer.disableScissorTest();
+			GLSMBlend.glColorMask(true, true, true, true);
+			GLSMBlend.glClearColor(color.x, color.y, color.z, color.w);
+			GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+		} finally {
+			GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+			GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+			GLSMAttribStack.popStateTo(saved);
+			if (framebuffer != null) framebuffer.destroy();
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, boundTexture);
+		}
 	}
 
 	public int getDepthTexture() {
@@ -133,7 +221,8 @@ public class RenderTargets {
         if (depthFormatChanged) {
             currentDepthFormat = newDepthFormat;
             // Might need a new copy strategy
-            copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
+            copyStrategy = DepthCopyStrategy.fastest(copyDepthFormat().isCombinedStencil());
+            if (Tracy.ENABLED) Tracy.message("depth copy strategy: " + copyStrategy.getClass().getSimpleName());
         }
 
         if (recreateDepth) {
@@ -159,8 +248,8 @@ public class RenderTargets {
 
         if (depthFormatChanged || sizeChanged)  {
             // Reallocate depth buffers
-            noTranslucents.resize(newWidth, newHeight, newDepthFormat);
-            noHand.resize(newWidth, newHeight, newDepthFormat);
+            noTranslucents.resize(newWidth, newHeight, copyDepthFormat());
+            noHand.resize(newWidth, newHeight, copyDepthFormat());
             this.translucentDepthDirty = true;
             this.handDepthDirty = true;
         }
@@ -170,7 +259,9 @@ public class RenderTargets {
             cachedHeight = newHeight;
 
             for (int i = 0; i < targets.length; i++) {
-                targets[i].resize(packDirectives.getTextureScaleOverride(i, newWidth, newHeight));
+                if (targets[i] != null) {
+                    targets[i].resize(packDirectives.getTextureScaleOverride(i, newWidth, newHeight));
+                }
             }
 
             fullClearRequired = true;
@@ -180,22 +271,28 @@ public class RenderTargets {
     }
 
 	public void copyPreTranslucentDepth() {
-		if (translucentDepthDirty) {
+		if (translucentDepthDirty && !RenderSystem.isGLES()) {
 			translucentDepthDirty = false;
-			GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, noTranslucents.getTextureId());
+			final Profiler profiler = Minecraft.getMinecraft().mcProfiler;
+			profiler.startSection("iris_depth_realloc");
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noTranslucents.getTextureId());
 			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
+			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, copyDepthFormat().getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
+			profiler.endSection();
 		} else {
 			copyStrategy.copy(depthSourceFb, getDepthTexture(), noTranslucentsDestFb, noTranslucents.getTextureId(), getCurrentWidth(), getCurrentHeight());
 		}
 	}
 
 	public void copyPreHandDepth() {
-		if (handDepthDirty) {
+		if (handDepthDirty && !RenderSystem.isGLES()) {
 			handDepthDirty = false;
-			GLStateManager.glBindTexture(GL11.GL_TEXTURE_2D, noHand.getTextureId());
+			final Profiler profiler = Minecraft.getMinecraft().mcProfiler;
+			profiler.startSection("iris_depth_realloc");
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noHand.getTextureId());
 			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
+			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, copyDepthFormat().getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
+			profiler.endSection();
 		} else {
 			copyStrategy.copy(depthSourceFb, getDepthTexture(), noHandDestFb, noHand.getTextureId(), getCurrentWidth(), getCurrentHeight());
 		}
@@ -242,10 +339,20 @@ public class RenderTargets {
 		framebuffer.addDepthAttachment(currentDepthTexture);
 
 		// NB: Before OpenGL 3.0, all framebuffers are required to have a color attachment no matter what.
-		framebuffer.addColorAttachment(0, get(0).getMainTexture());
+		framebuffer.addColorAttachment(0, getOrCreate(0).getMainTexture());
 		framebuffer.noDrawBuffers();
 
 		return framebuffer;
+	}
+
+	public GlFramebuffer createDHFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
+		if (drawBuffers.length == 0) {
+			return createEmptyFramebuffer();
+		}
+
+		ImmutableSet<Integer> stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
+
+		return createColorFramebuffer(stageWritesToMain, drawBuffers);
 	}
 
 	public GlFramebuffer createGbufferFramebuffer(ImmutableSet<Integer> stageWritesToAlt, int[] drawBuffers) {
@@ -286,9 +393,31 @@ public class RenderTargets {
 			throw new IllegalArgumentException("Framebuffer must have at least one color buffer");
 		}
 
-        final GlFramebuffer framebuffer = new GlFramebuffer();
-        ownedFramebuffers.add(framebuffer);
+		if (parity == null || !parity.isEnabled()) {
+			final GlFramebuffer framebuffer = new GlFramebuffer();
+			ownedFramebuffers.add(framebuffer);
+			attachColor(framebuffer, stageWritesToMain, drawBuffers, false);
+			return framebuffer;
+		}
 
+		final ParityFramebuffer framebuffer = new ParityFramebuffer(parity);
+		ownedFramebuffers.add(framebuffer);
+		attachColor(framebuffer, stageWritesToMain, drawBuffers, false);
+		if (!parity.isFinalized()) {
+			pendingParity.add(new PendingParityFramebuffer(framebuffer, stageWritesToMain, drawBuffers));
+		} else if (parity.affectsAny(drawBuffers)) {
+			framebuffer.setOdd(buildOddVariant(stageWritesToMain, drawBuffers));
+		}
+		return framebuffer;
+	}
+
+	private GlFramebuffer buildOddVariant(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+		final GlFramebuffer odd = new GlFramebuffer();
+		attachColor(odd, stageWritesToMain, drawBuffers, true);
+		return odd;
+	}
+
+	private void attachColor(GlFramebuffer framebuffer, ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers, boolean flipParityBuffers) {
 		final int[] actualDrawBuffers = new int[drawBuffers.length];
 
 		for (int i = 0; i < drawBuffers.length; i++) {
@@ -300,26 +429,72 @@ public class RenderTargets {
 						+ getRenderTargetCount() + " render targets are supported.");
 			}
 
-			final RenderTarget target = this.get(drawBuffers[i]);
+			final RenderTarget target = this.getOrCreate(drawBuffers[i]);
 
-			final int textureId = stageWritesToMain.contains(drawBuffers[i]) ? target.getMainTexture() : target.getAltTexture();
-
-			framebuffer.addColorAttachment(i, textureId);
+			boolean writesToMain = stageWritesToMain.contains(drawBuffers[i]);
+			if (flipParityBuffers && parity.parityBuffers().contains(drawBuffers[i])) {
+				writesToMain = !writesToMain;
+			}
+			framebuffer.addColorAttachment(i, writesToMain ? target.getMainTexture() : target.getAltTexture());
         }
 
 		framebuffer.drawBuffers(actualDrawBuffers);
         framebuffer.readBuffer(0);
 
-		if (!framebuffer.isComplete()) {
-			throw new IllegalStateException("Unexpected error while creating framebuffer");
+		if (GLSMFramebuffer.framebufferCompletenessIsMeaningful()) {
+			final int status = framebuffer.getStatus();
+			if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+				throw new IllegalStateException(String.format("Unexpected error while creating framebuffer: glCheckFramebufferStatus=0x%X, size=%dx%d, drawBuffers=%d", status, cachedWidth, cachedHeight, drawBuffers.length));
+			}
 		}
+	}
 
-		return framebuffer;
+	public void setParityState(ParityFlipState parity) {
+		this.parity = parity;
+	}
+
+	public ParityFlipState getParityState() {
+		return parity;
+	}
+
+	public ImmutableSet<Integer> parityResolve(ImmutableSet<Integer> even) {
+		return parity != null ? parity.resolve(even) : even;
+	}
+
+	public void finalizeParity() {
+		if (parity != null) {
+			for (PendingParityFramebuffer pending : pendingParity) {
+				if (parity.isEnabled() && parity.affectsAny(pending.drawBuffers)) {
+					final GlFramebuffer odd = buildOddVariant(pending.stageWritesToMain, pending.drawBuffers);
+					if (pending.framebuffer.hasDepthAttachment()) {
+						odd.addDepthAttachment(currentDepthTexture);
+					}
+					pending.framebuffer.setOdd(odd);
+				}
+			}
+		}
+		pendingParity.clear();
+	}
+
+	private static final class PendingParityFramebuffer {
+		final ParityFramebuffer framebuffer;
+		final ImmutableSet<Integer> stageWritesToMain;
+		final int[] drawBuffers;
+
+		PendingParityFramebuffer(ParityFramebuffer framebuffer, ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+			this.framebuffer = framebuffer;
+			this.stageWritesToMain = stageWritesToMain;
+			this.drawBuffers = drawBuffers;
+		}
 	}
 
 	public void destroyFramebuffer(GlFramebuffer framebuffer) {
 		framebuffer.destroy();
 		ownedFramebuffers.remove(framebuffer);
+	}
+
+	private DepthBufferFormat copyDepthFormat() {
+		return GLStateManager.capabilities.GL_ARB_copy_image ? currentDepthFormat : currentDepthFormat.stripStencil();
 	}
 
 	public int getCurrentWidth() {

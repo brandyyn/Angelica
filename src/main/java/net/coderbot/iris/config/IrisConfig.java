@@ -1,5 +1,6 @@
 package net.coderbot.iris.config;
 
+import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 
@@ -33,12 +34,27 @@ public class IrisConfig {
 	 */
 	private boolean disableUpdateMessage;
 
+	/**
+	 * If debug features should be enabled. Gives much more detailed OpenGL error outputs at the cost of performance.
+	 */
+	private boolean enableDebugOptions;
+
+	private boolean allowUnknownShaders;
+
+	private boolean saveCompiledShaders;
+
+	private boolean shaderSettingsInScreenshots;
+
 	private final Path propertiesPath;
 
 	public IrisConfig(Path propertiesPath) {
 		shaderPackName = null;
 		enableShaders = true;
 		disableUpdateMessage = false;
+		enableDebugOptions = false;
+		allowUnknownShaders = false;
+		saveCompiledShaders = false;
+		shaderSettingsInScreenshots = true;
 		this.propertiesPath = propertiesPath;
 	}
 
@@ -103,6 +119,48 @@ public class IrisConfig {
 		this.enableShaders = enabled;
 	}
 
+	public boolean areDebugOptionsEnabled() {
+		return enableDebugOptions;
+	}
+
+	/**
+	 * Sets whether debug features are enabled.
+	 */
+	public void setDebugEnabled(boolean enabled) {
+		this.enableDebugOptions = enabled;
+	}
+
+	public boolean shouldAllowUnknownShaders() {
+		return allowUnknownShaders;
+	}
+
+	/**
+	 * Sets whether unrecognized shader packs may load.
+	 */
+	public void setUnknown(boolean allow) throws IOException {
+		this.allowUnknownShaders = allow;
+		save();
+	}
+
+	public boolean shouldSaveCompiledShaders() {
+		return saveCompiledShaders;
+	}
+
+	public boolean shouldEmbedShaderSettingsInScreenshots() {
+		return shaderSettingsInScreenshots;
+	}
+
+	public void setShaderSettingsInScreenshots(boolean embed) throws IOException {
+		this.shaderSettingsInScreenshots = embed;
+		save();
+	}
+
+	public void setSaveCompiledShaders(boolean save) throws IOException {
+		this.saveCompiledShaders = save;
+		ProgramBinaryCache.setEnabled(save);
+		save();
+	}
+
 	/**
 	 * loads the config file and then populates the string, int, and boolean entries with the parsed entries
 	 *
@@ -121,7 +179,12 @@ public class IrisConfig {
 		}
 		shaderPackName = properties.getProperty("shaderPack");
 		enableShaders = !"false".equals(properties.getProperty("enableShaders"));
+		enableDebugOptions = "true".equals(properties.getProperty("enableDebugOptions"));
+		allowUnknownShaders = "true".equals(properties.getProperty("allowUnknownShaders"));
 		disableUpdateMessage = "true".equals(properties.getProperty("disableUpdateMessage"));
+		saveCompiledShaders = "true".equals(properties.getProperty("saveCompiledShaders"));
+		ProgramBinaryCache.setEnabled(saveCompiledShaders);
+		shaderSettingsInScreenshots = !"false".equals(properties.getProperty("shaderSettingsInScreenshots"));
         // TODO: GUI
         try {
             IrisVideoSettings.shadowDistance = Integer.parseInt(properties.getProperty("maxShadowRenderDistance", "32"));
@@ -147,7 +210,11 @@ public class IrisConfig {
 		final Properties properties = new Properties();
 		properties.setProperty("shaderPack", getShaderPackName().orElse(""));
 		properties.setProperty("enableShaders", enableShaders ? "true" : "false");
+		properties.setProperty("enableDebugOptions", enableDebugOptions ? "true" : "false");
+		properties.setProperty("allowUnknownShaders", allowUnknownShaders ? "true" : "false");
 		properties.setProperty("disableUpdateMessage", disableUpdateMessage ? "true" : "false");
+		properties.setProperty("saveCompiledShaders", saveCompiledShaders ? "true" : "false");
+		properties.setProperty("shaderSettingsInScreenshots", shaderSettingsInScreenshots ? "true" : "false");
 		properties.setProperty("maxShadowRenderDistance", String.valueOf(IrisVideoSettings.shadowDistance));
 		// NB: This uses ISO-8859-1 with unicode escapes as the encoding
 		try (OutputStream os = Files.newOutputStream(propertiesPath)) {

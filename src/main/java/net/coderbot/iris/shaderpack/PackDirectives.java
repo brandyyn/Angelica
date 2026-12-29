@@ -1,23 +1,22 @@
 package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.texture.TextureScaleOverride;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import org.joml.Vector2i;
 
 import java.util.Optional;
 import java.util.Set;
+
+import static org.joml.Math.clamp;
 
 public class PackDirectives {
 	@Getter private int noiseTextureResolution;
@@ -28,7 +27,7 @@ public class PackDirectives {
 	@Getter private float eyeBrightnessHalfLife;
 	@Getter private float centerDepthHalfLife;
 	@Getter private CloudSetting cloudSetting;
-	@Getter private CloudSetting dhCloudSetting;
+	private CloudSetting dhCloudSetting;
 	private boolean underwaterOverlay;
 	private boolean vignette;
 	private boolean sun;
@@ -39,6 +38,7 @@ public class PackDirectives {
 	private boolean weatherParticles;
 	private boolean rainDepth;
 	private boolean separateAo;
+	private boolean breaksAnisotropy;
 	private boolean voxelizeLightBlocks;
 	private boolean separateEntityDraws;
 	private boolean frustumCulling;
@@ -48,11 +48,11 @@ public class PackDirectives {
 	@Getter private boolean oldHandLight;
 	@Getter private boolean prepareBeforeShadow;
 	@Getter private boolean supportsColorCorrection;
+	@Getter private boolean supportsEndFlash;
 	@Getter private int fallbackTex;
 	private Object2ObjectMap<String, Object2BooleanMap<String>> explicitFlips = new Object2ObjectOpenHashMap<>();
 	private Object2ObjectMap<String, TextureScaleOverride> scaleOverrides = new Object2ObjectOpenHashMap<>();
 	@Getter private Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap;
-	@Getter private Int2ObjectMap<ShaderStorageInfo> bufferObjects;
 	@Getter private Optional<ParticleRenderingSettings> particleRenderingSettings;
 
 	@Getter private final PackRenderTargetDirectives renderTargetDirectives;
@@ -67,7 +67,6 @@ public class PackDirectives {
 		drynessHalfLife = 200.0f;
 		eyeBrightnessHalfLife = 10.0f;
 		centerDepthHalfLife = 1.0F;
-		bufferObjects = new Int2ObjectOpenHashMap<>();
 		renderTargetDirectives = new PackRenderTargetDirectives(supportedRenderTargets);
 		shadowDirectives = packShadowDirectives;
 	}
@@ -86,6 +85,7 @@ public class PackDirectives {
 		weatherParticles = properties.getWeatherParticles().orElse(true);
 		rainDepth = properties.getRainDepth().orElse(false);
 		separateAo = properties.getSeparateAo().orElse(false);
+		breaksAnisotropy = properties.getBreaksAnisotropy().orElse(false);
 		voxelizeLightBlocks = properties.getVoxelizeLightBlocks().orElse(false);
 		separateEntityDraws = properties.getSeparateEntityDraws().orElse(false);
 		frustumCulling = properties.getFrustumCulling().orElse(true);
@@ -93,6 +93,7 @@ public class PackDirectives {
 		oldLighting = properties.getOldLighting().orElse(false);
 		fallbackTex = properties.getFallbackTex();
 		supportsColorCorrection = properties.getSupportsColorCorrection().orElse(false);
+		supportsEndFlash = properties.getSupportsEndFlash().orElse(false);
 		concurrentCompute = properties.getConcurrentCompute().orElse(false);
 		oldHandLight = properties.getOldHandLight().orElse(true);
 		explicitFlips = properties.getExplicitFlips();
@@ -100,25 +101,25 @@ public class PackDirectives {
 		prepareBeforeShadow = properties.getPrepareBeforeShadow().orElse(false);
 		particleRenderingSettings = properties.getParticleRenderingSettings();
 		textureMap = properties.getCustomTexturePatching();
-		bufferObjects = properties.getBufferObjects();
 	}
 
 	PackDirectives(Set<Integer> supportedRenderTargets, PackDirectives directives) {
 		this(supportedRenderTargets, new PackShadowDirectives(directives.getShadowDirectives()));
 		cloudSetting = directives.cloudSetting;
 		separateAo = directives.separateAo;
+		breaksAnisotropy = directives.breaksAnisotropy;
 		voxelizeLightBlocks = directives.voxelizeLightBlocks;
 		separateEntityDraws = directives.separateEntityDraws;
 		frustumCulling = directives.frustumCulling;
 		occlusionCulling = directives.occlusionCulling;
 		oldLighting = directives.oldLighting;
+		supportsEndFlash = directives.supportsEndFlash;
 		concurrentCompute = directives.concurrentCompute;
 		explicitFlips = directives.explicitFlips;
 		scaleOverrides = directives.scaleOverrides;
 		prepareBeforeShadow = directives.prepareBeforeShadow;
 		particleRenderingSettings = directives.particleRenderingSettings;
 		textureMap = directives.textureMap;
-		bufferObjects = directives.bufferObjects;
 	}
 
     public boolean underwaterOverlay() {
@@ -161,6 +162,10 @@ public class PackDirectives {
 		return separateAo;
 	}
 
+	public boolean breaksAnisotropy() {
+		return breaksAnisotropy;
+	}
+
 	public boolean shouldVoxelizeLightBlocks() {
 		return voxelizeLightBlocks;
 	}
@@ -181,8 +186,8 @@ public class PackDirectives {
 		return concurrentCompute;
 	}
 
-    private static float clamp(float val, float lo, float hi) {
-		return Math.max(lo, Math.min(hi, val));
+	public CloudSetting getDHCloudSetting() {
+		return dhCloudSetting;
 	}
 
 	public void acceptDirectivesFrom(DirectiveHolder directives) {
@@ -191,7 +196,7 @@ public class PackDirectives {
 
 		directives.acceptConstIntDirective("noiseTextureResolution", noiseTextureResolution -> this.noiseTextureResolution = noiseTextureResolution);
 		directives.acceptConstFloatDirective("sunPathRotation", sunPathRotation -> this.sunPathRotation = sunPathRotation);
-		directives.acceptConstFloatDirective("ambientOcclusionLevel", ambientOcclusionLevel -> this.ambientOcclusionLevel = clamp(ambientOcclusionLevel, 0.0f, 1.0f));
+		directives.acceptConstFloatDirective("ambientOcclusionLevel", ambientOcclusionLevel -> this.ambientOcclusionLevel = clamp(0.0f, 1.0f, ambientOcclusionLevel));
 		directives.acceptConstFloatDirective("wetnessHalflife", wetnessHalfLife -> this.wetnessHalfLife = wetnessHalfLife);
 		directives.acceptConstFloatDirective("drynessHalflife", wetnessHalfLife -> this.wetnessHalfLife = wetnessHalfLife);
 		directives.acceptConstFloatDirective("eyeBrightnessHalflife", eyeBrightnessHalfLife -> this.eyeBrightnessHalfLife = eyeBrightnessHalfLife);

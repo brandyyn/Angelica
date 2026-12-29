@@ -1,7 +1,8 @@
 package net.coderbot.iris.uniforms;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import net.coderbot.iris.gl.state.FogMode;
+import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.uniform.DynamicUniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
@@ -17,14 +18,14 @@ public class FogUniforms {
 			uniforms.uniform1i(UniformUpdateFrequency.ONCE, "fogShape", () -> -1);
 		} else {
 			uniforms.uniform1i("fogMode", () -> {
-				if (!GLStateManager.getFogMode().isEnabled()) return 0;
-				return GLStateManager.getFogState().getFogMode();
-			}, ValueUpdateNotifier.NONE);
+				if (!GLSMFog.getFogMode().isEnabled()) return 0;
+				return GLSMFog.getFogState().getFogMode();
+			}, StateUpdateNotifiers.fogModeNotifier);
 			uniforms.uniform1i("fogShape", () -> 0, ValueUpdateNotifier.NONE);
 		}
 
-		uniforms.uniform1f("fogDensity", () -> GLStateManager.getFogState().getDensity(), ValueUpdateNotifier.NONE);
-		uniforms.uniform1f("fogStart", () -> GLStateManager.getFogState().getStart(), ValueUpdateNotifier.NONE);
-		uniforms.uniform1f("fogEnd", () -> GLStateManager.getFogState().getEnd(), ValueUpdateNotifier.NONE);
+		uniforms.uniform1f("fogDensity", () -> GLSMFog.getFogState().getDensity(), StateUpdateNotifiers.fogDensityNotifier);
+		uniforms.uniform1f("fogStart", () -> GLSMFog.getFogState().getStart(), StateUpdateNotifiers.fogStartNotifier);
+		uniforms.uniform1f("fogEnd", () -> GLSMFog.getFogState().getEnd(), StateUpdateNotifiers.fogEndNotifier);
 	}
 }

@@ -1,18 +1,23 @@
 package net.coderbot.iris.gl.image;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.PixelFormat;
-import net.coderbot.iris.gl.texture.PixelType;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelFormat;
+import com.gtnewhorizons.angelica.glsm.texture.PixelType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
 import org.embeddedt.embeddium.impl.gl.GlObject;
 import org.embeddedt.embeddium.impl.gl.debug.GLDebug;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 public class GlImage extends GlObject {
+	public static final Map<String, GlImage> BY_NAME = new ConcurrentHashMap<>();
+
 	protected final String name;
 	protected final String samplerName;
 	protected final TextureType target;
@@ -34,14 +39,16 @@ public class GlImage extends GlObject {
 
 		GLDebug.nameObject(GL11.GL_TEXTURE, handle(), name);
 
-		GLStateManager.glBindTexture(target.getGlType(), handle());
+		GLSMTextures.glBindTexture(target.getGlType(), handle());
 		target.apply(handle(), width, height, depth, internalFormat.getGlFormat(), format.getGlFormat(), pixelType.getGlFormat(), null);
 
 		final int texture = handle();
 
 		setup(texture, width, height, depth);
 
-		GLStateManager.glBindTexture(target.getGlType(), 0);
+		GLSMTextures.glBindTexture(target.getGlType(), 0);
+
+		BY_NAME.put(name, this);
 	}
 
 	protected void setup(int texture, int width, int height, int depth) {
@@ -105,7 +112,8 @@ public class GlImage extends GlObject {
 
 	@Override
 	protected void destroyInternal() {
-		GLStateManager.glDeleteTextures(handle());
+		GLSMTextures.glDeleteTextures(handle());
+		BY_NAME.remove(name, this);
 	}
 
 	public InternalTextureFormat getInternalFormat() {
@@ -139,14 +147,14 @@ public class GlImage extends GlObject {
 
 		@Override
 		public void updateNewSize(int width, int height) {
-			GLStateManager.glBindTexture(target.getGlType(), handle());
+			GLSMTextures.glBindTexture(target.getGlType(), handle());
 			target.apply(handle(), (int) (width * relativeWidth), (int) (height * relativeHeight), 0, internalTextureFormat.getGlFormat(), format.getGlFormat(), pixelType.getGlFormat(), null);
 
 			final int texture = handle();
 
 			setup(texture, width, height, 0);
 
-			GLStateManager.glBindTexture(target.getGlType(), 0);
+			GLSMTextures.glBindTexture(target.getGlType(), 0);
 		}
 	}
 }

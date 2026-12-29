@@ -36,6 +36,7 @@ abstract public class RenderBlockState {
     public static final int CONNECT_BY_BLOCK = 0;
     public static final int CONNECT_BY_TILE = 1;
     public static final int CONNECT_BY_MATERIAL = 2;
+    public static final int CONNECT_BY_LIST = 3;
 
     protected static int[] add(int[] a, int[] b) {
         if (a.length != b.length) {
@@ -109,6 +110,8 @@ abstract public class RenderBlockState {
 
     abstract public int getZ();
 
+    abstract public int getMetadata();
+
     abstract public int getBlockFace();
 
     abstract public int getTextureFace();
@@ -139,4 +142,6 @@ abstract public class RenderBlockState {
 
     abstract public boolean shouldConnectByTile(Block neighbor, IIcon origIcon, int neighborX, int neighborY,
         int neighborZ);
+
+    abstract public RenderBlockState copy();
 }

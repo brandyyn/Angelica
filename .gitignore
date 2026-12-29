@@ -1,10 +1,12 @@
 .gradle
+.kotlin/
+.lwjgl/
 .settings
 /.idea/
 /.vs/
 /.vscode/
-/run/
-/build/
+run/
+build/
 /eclipse/
 .classpath
 .project
@@ -12,6 +14,7 @@
 /config/
 /crash-reports/
 /logs/
+tmp/
 options.txt
 /saves/
 usernamecache.json
@@ -37,3 +40,11 @@ addon.local.gradle.kts
 addon.late.local.gradle
 addon.late.local.gradle.kts
 local/
+tracy-client/src/main/resources/natives/
+tracy-client/angelica/
+dist/tracy-natives/
+*.tracy
+*.jfr
+
+tracy-client/angelica/
+shaderc_failures/

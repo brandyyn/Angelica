@@ -6,6 +6,7 @@ import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import java.util.function.IntSupplier;
 
 public class IntUniform extends Uniform {
+	private final Runnable updateListener = uploadWhileBound(this::updateValue);
 	private int cachedValue;
 	private final IntSupplier value;
 
@@ -25,15 +26,16 @@ public class IntUniform extends Uniform {
 		updateValue();
 
 		if (notifier != null) {
-			notifier.setListener(this::updateValue);
+			notifier.setListener(updateListener);
 		}
 	}
 
 	private void updateValue() {
 		int newValue = value.getAsInt();
 
-		if (cachedValue != newValue) {
+		if (dirty || cachedValue != newValue) {
 			cachedValue = newValue;
+			dirty = false;
 			RenderSystem.uniform1i(location, newValue);
 		}
 	}

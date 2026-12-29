@@ -1,12 +1,14 @@
 package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.image.ImageBinding;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
-import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import org.lwjgl.opengl.GL20;
+import com.gtnewhorizons.angelica.glsm.texture.InternalTextureFormat;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,12 +62,12 @@ public class ProgramImages {
 
 		@Override
 		public boolean hasImage(String name) {
-			return GL20.glGetUniformLocation(program, name) != -1;
+			return GLSMPrograms.glGetUniformLocation(program, name) != -1;
 		}
 
 		@Override
 		public void addTextureImage(IntSupplier textureID, InternalTextureFormat internalFormat, String name) {
-			int location = GL20.glGetUniformLocation(program, name);
+			int location = GLSMPrograms.glGetUniformLocation(program, name);
 
 			if (location == -1) {
 				return;
@@ -81,9 +83,8 @@ public class ProgramImages {
 				}
 			}
 
-			if (internalFormat == InternalTextureFormat.RGBA) {
-				// Internal detail of Optifine: Set RGBA8 if RGBA is selected, as RGBA is not valid for images.
-				internalFormat = InternalTextureFormat.RGBA8;
+			if (!GLSMTextures.isImageFormat(internalFormat.getGlFormat())) {
+				GLStateManager.warnOnce("imageFormat:" + name + ":" + internalFormat, "Shader pack image {} will not be bound: OpenGL does not allow images with format {}", name, internalFormat);
 			}
 
 			images.add(new ImageBinding(nextImageUnit, internalFormat.getGlFormat(), textureID));

@@ -1,25 +1,12 @@
 package com.gtnewhorizons.angelica.rendering.celeritas.world;
 
-import com.gtnewhorizons.angelica.api.IBlockAccessExtended;
-import com.gtnewhorizons.angelica.compat.ModStatus;
-import com.gtnewhorizons.angelica.compat.mojang.ChunkSectionPos;
-import com.gtnewhorizons.angelica.compat.mojang.CompatMathHelper;
-import com.gtnewhorizons.angelica.dynamiclights.DynamicLights;
-import com.gtnewhorizons.angelica.dynamiclights.IDynamicLightSource;
-import com.gtnewhorizons.angelica.rendering.celeritas.SmoothBiomeColorCache;
-
+import java.util.Arrays;
 import java.util.List;
-import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ChunkRenderContext;
-import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ClonedChunkSection;
-import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ClonedChunkSectionCache;
-import org.embeddedt.embeddium.impl.util.position.SectionPos;
-import cpw.mods.fml.common.Optional;
-import mega.fluidlogged.api.FLBlockAccess;
+
 import net.minecraft.block.Block;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.init.Blocks;
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.MathHelper;
 import net.minecraft.world.EnumSkyBlock;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
@@ -29,9 +16,26 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.Fluid;
+
+import org.embeddedt.embeddium.impl.util.position.SectionPos;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
+import com.gtnewhorizons.angelica.api.IBlockAccessExtended;
+import com.gtnewhorizons.angelica.api.BlockLightProvider;
+import com.gtnewhorizons.angelica.api.SectionLightData;
+import com.gtnewhorizons.angelica.compat.ModStatus;
+import com.gtnewhorizons.angelica.compat.cubicchunks.CubicChunksAPI;
+import com.gtnewhorizons.angelica.compat.mojang.ChunkSectionPos;
+import com.gtnewhorizons.angelica.compat.mojang.CompatMathHelper;
+import com.gtnewhorizons.angelica.dynamiclights.DynamicLights;
+import com.gtnewhorizons.angelica.dynamiclights.IDynamicLightSource;
+import com.gtnewhorizons.angelica.rendering.celeritas.SmoothBiomeColorCache;
+import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ChunkRenderContext;
+import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ClonedChunkSection;
+import com.gtnewhorizons.angelica.rendering.celeritas.world.cloned.ClonedChunkSectionCache;
+import com.gtnewhorizons.liquidlogged.api.LiquidLoggedBlockAccess;
+import cpw.mods.fml.common.Optional;
+import mega.fluidlogged.api.FLBlockAccess;
 
 /**
  * Takes a slice of world state (block states, biome and light data arrays) and copies the data for use in off-thread
@@ -43,8 +47,11 @@ import java.util.Arrays;
  *
  * Object pooling should be used to avoid huge allocations as this class contains many large arrays.
  */
-@Optional.Interface(iface = "mega.fluidlogged.api.FLBlockAccess", modid = "fluidlogged")
-public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
+@Optional.InterfaceList({
+    @Optional.Interface(iface = "mega.fluidlogged.api.FLBlockAccess", modid = "fluidlogged"),
+    @Optional.Interface(iface = "com.gtnewhorizons.liquidlogged.api.LiquidLoggedBlockAccess", modid = "liquidlogged")
+})
+public class WorldSlice implements IBlockAccessExtended, FLBlockAccess, LiquidLoggedBlockAccess {
 
     private static final EnumSkyBlock[] LIGHT_TYPES = EnumSkyBlock.values();
 
@@ -84,11 +91,16 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
     // Local Section->Light table
     private final NibbleArray[][] lightArrays;
 
+    // Per-section RGB light data (captured from BlockLightProvider on main thread)
+    private final SectionLightData[] sectionLightData;
+
     // Local section copies
     private ClonedChunkSection[] sections;
 
+    private ChunkRenderContext context;
+
     // Biome data for each chunk section
-    private BiomeGenBase[][] biomeData;
+    private final BiomeGenBase[][] biomeData;
 
     // The starting point from which this slice captures blocks
     private int baseX, baseY, baseZ;
@@ -99,15 +111,22 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
     // The chunk origin of this slice
     private ChunkSectionPos origin;
     private StructureBoundingBox volume;
+    private Block renderingBlock;
 
-    private final SmoothBiomeColorCache biomeColorCache;
+    private SmoothBiomeColorCache biomeColorCache;
 
     private List<IDynamicLightSource> chunkLightSources;
     private DynamicLights dynamicLightsInstance;
 
     public static ChunkRenderContext prepare(World world, ChunkSectionPos origin, ClonedChunkSectionCache sectionCache) {
         final Chunk chunk = world.getChunkFromChunkCoords(origin.x, origin.z);
-        final ExtendedBlockStorage section = chunk.getBlockStorageArray()[origin.y];
+        final ExtendedBlockStorage section;
+
+        if (ModStatus.isCubicChunksLoaded) {
+            section = CubicChunksAPI.getCubeStorage(world, origin.x, origin.y, origin.z);
+        } else {
+            section = chunk.getBlockStorageArray()[origin.y];
+        }
 
         // If the chunk section is absent or empty, terminate early
         if (section == null || section.isEmpty()) {
@@ -134,13 +153,18 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
 
         final ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
-        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
-            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
-                    sections[getLocalSectionIndex(chunkX - minChunkX, chunkY - minChunkY, chunkZ - minChunkZ)] =
-                        sectionCache.acquire(chunkX, chunkY, chunkZ);
+        try {
+            for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+                for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                    for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
+                        sections[getLocalSectionIndex(chunkX - minChunkX, chunkY - minChunkY, chunkZ - minChunkZ)] =
+                            sectionCache.acquire(chunkX, chunkY, chunkZ);
+                    }
                 }
             }
+        } catch (RuntimeException e) {
+            sectionCache.release(sections);
+            throw e;
         }
 
         return new ChunkRenderContext(origin, sections, volume);
@@ -158,8 +182,9 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
         this.metadataArrays = new int[SECTION_TABLE_ARRAY_SIZE][];
         this.biomeData = new BiomeGenBase[SECTION_TABLE_ARRAY_SIZE][];
         this.lightArrays = new NibbleArray[SECTION_TABLE_ARRAY_SIZE][LIGHT_TYPES.length];
+        this.sectionLightData = new SectionLightData[SECTION_TABLE_ARRAY_SIZE];
 
-        if (ModStatus.isFluidLoggedLoaded) {
+        if (ModStatus.isFluidLoggedLoaded || ModStatus.isLiquidLoggedLoaded) {
             this.fluidArrays = new Fluid[SECTION_TABLE_ARRAY_SIZE][];
         } else {
             this.fluidArrays = null;
@@ -173,7 +198,7 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
                     Arrays.fill(this.blockArrays[i], Blocks.air);
                     this.metadataArrays[i] = new int[SECTION_BLOCK_COUNT];
 
-                    if (ModStatus.isFluidLoggedLoaded && this.fluidArrays != null) {
+                    if (this.fluidArrays != null) {
                         this.fluidArrays[i] = new Fluid[SECTION_BLOCK_COUNT];
                     }
                 }
@@ -184,10 +209,17 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
     }
 
     public void copyData(ChunkRenderContext context) {
+        if (this.context != context) {
+            releaseContext();
+        }
+        this.context = context;
         this.origin = context.getOrigin();
         this.sections = context.getSections();
         this.volume = context.getVolume();
 
+        if (!this.biomeColorCache.matchesConfiguredRadius()) {
+            this.biomeColorCache = new SmoothBiomeColorCache(this);
+        }
         this.biomeColorCache.update(new SectionPos(origin.x, origin.y, origin.z));
 
         this.baseX = (this.origin.x - NEIGHBOR_CHUNK_RADIUS) << 4;
@@ -212,7 +244,7 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
 
                     this.unpackBlockData(this.blockArrays[idx], this.metadataArrays[idx], section, context.getVolume());
 
-                    if (ModStatus.isFluidLoggedLoaded && this.fluidArrays != null) {
+                    if (this.fluidArrays != null) {
                         this.unpackFluidLoggedData(this.fluidArrays[idx], section, context.getVolume());
                     }
 
@@ -220,8 +252,17 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
 
                     this.lightArrays[idx][EnumSkyBlock.Block.ordinal()] = section.getLightArray(EnumSkyBlock.Block);
                     this.lightArrays[idx][EnumSkyBlock.Sky.ordinal()] = section.getLightArray(EnumSkyBlock.Sky);
+                    this.sectionLightData[idx] = section.getSectionLightData();
                 }
             }
+        }
+    }
+
+    public void releaseContext() {
+        final ChunkRenderContext c = this.context;
+        if (c != null) {
+            this.context = null;
+            c.release();
         }
     }
 
@@ -235,7 +276,10 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
 
     @Override
     public int getLightBrightnessForSkyBlocks(int x, int y, int z, int min) {
-        if (y < 0 || y >= 256 || x < -30_000_000 || z < -30_000_000 || x >= 30_000_000 || z >= 30_000_000) {
+        final int minHeight = ModStatus.isCubicChunksLoaded ? CubicChunksAPI.getMinHeight(this.world) : 0;
+        final int maxHeight = ModStatus.isCubicChunksLoaded ? CubicChunksAPI.getMaxHeight(this.world) : 256;
+
+        if (y < minHeight || y >= maxHeight || x < -30_000_000 || z < -30_000_000 || x >= 30_000_000 || z >= 30_000_000) {
             // skyBrightness = 15, blockBrightness = min
             return (15 << 20) | (min << 4);
         }
@@ -247,16 +291,18 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
             blockBrightness = min;
         }
 
-        if (chunkLightSources != null && !chunkLightSources.isEmpty() && !getBlock(x, y, z).isOpaqueCube()) {
-            final int lightmap = skyBrightness << 20 | blockBrightness << 4;
-            final double dynamicLevel = dynamicLightsInstance.getDynamicLightLevelFromSources(x + 0.5, y + 0.5, z + 0.5, chunkLightSources);
-            if (dynamicLevel > 0) {
-                return dynamicLightsInstance.getLightmapWithDynamicLight(dynamicLevel, lightmap);
-            }
-            return lightmap;
+        return skyBrightness << 20 | blockBrightness << 4;
+    }
+
+    public int getRawSkyLight(int x, int y, int z) {
+        final int minHeight = ModStatus.isCubicChunksLoaded ? CubicChunksAPI.getMinHeight(this.world) : 0;
+        final int maxHeight = ModStatus.isCubicChunksLoaded ? CubicChunksAPI.getMaxHeight(this.world) : 256;
+
+        if (y < minHeight || y >= maxHeight || x < -30_000_000 || z < -30_000_000 || x >= 30_000_000 || z >= 30_000_000) {
+            return 15;
         }
 
-        return skyBrightness << 20 | blockBrightness << 4;
+        return this.getLightLevel(EnumSkyBlock.Sky, x, y, z);
     }
 
     private int getSkyBlockTypeBrightness(EnumSkyBlock skyBlock, int x, int y, int z) {
@@ -366,18 +412,46 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
         if (!blockBoxContains(this.volume, x, y, z)) {
             return 0;
         }
-        y = MathHelper.clamp_int(y, 0, 255);
+        y = CompatMathHelper.clampHeight(y);
 
         final int relX = x - this.baseX;
         final int relY = y - this.baseY;
         final int relZ = z - this.baseZ;
 
-        final NibbleArray lightArray = this.lightArrays[getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4)][type.ordinal()];
+        final int section = getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4);
+        final SectionLightData data = this.sectionLightData[section];
+        if (data != null && this.sections[section].isAbsent()) {
+            final int rgb = type == EnumSkyBlock.Block ? data.getRGB(relX & 15, relY & 15, relZ & 15)
+                : this.world.provider.hasNoSky ? -1 : data.getSkyRGB(relX & 15, relY & 15, relZ & 15);
+            if (rgb != -1) {
+                return Math.max(BlockLightProvider.unpackR(rgb), Math.max(BlockLightProvider.unpackG(rgb), BlockLightProvider.unpackB(rgb)));
+            }
+        }
+
+        final NibbleArray lightArray = this.lightArrays[section][type.ordinal()];
         if (lightArray == null) {
             return this.defaultLightValues[type.ordinal()];
         }
 
         return lightArray.get(relX & 15, relY & 15, relZ & 15);
+    }
+
+    public SectionLightData getSectionLightData(int x, int y, int z) {
+        if (!blockBoxContains(this.volume, x, y, z)) {
+            return null;
+        }
+        final int relX = x - this.baseX;
+        final int relY = y - this.baseY;
+        final int relZ = z - this.baseZ;
+        return this.sectionLightData[getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4)];
+    }
+
+    public List<IDynamicLightSource> getChunkLightSources() {
+        return chunkLightSources;
+    }
+
+    public DynamicLights getDynamicLightsInstance() {
+        return dynamicLightsInstance;
     }
 
     @Override
@@ -396,6 +470,24 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
         final int relY = y - this.baseY;
         final int relZ = z - this.baseZ;
         return this.fluidArrays[getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4)][getLocalBlockIndex(relX & 15, relY & 15, relZ & 15)];
+    }
+
+    // LiquidLogged API support
+
+    public @Nullable Fluid liquidlogged$getFluid(int x, int y, int z) {
+        return fl$getFluid(x, y, z);
+    }
+
+    public int liquidlogged$getFluidLevel(int x, int y, int z) {
+        if (this.context == null || !blockBoxContains(this.volume, x, y, z)) {
+            return 0;
+        }
+
+        final int relX = x - this.baseX;
+        final int relY = y - this.baseY;
+        final int relZ = z - this.baseZ;
+        return this.sections[getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4)]
+            .getFluidLevel(relX & 15, relY & 15, relZ & 15);
     }
 
     public void fl$setFluid(int x, int y, int z, @Nullable Fluid fluid) {
@@ -494,6 +586,18 @@ public class WorldSlice implements IBlockAccessExtended, FLBlockAccess {
 
     public static int getLocalSectionIndex(int x, int y, int z) {
         return y << TABLE_BITS << TABLE_BITS | z << TABLE_BITS | x;
+    }
+
+    public boolean containsBlock(int x, int y, int z) {
+        return blockBoxContains(this.volume, x, y, z);
+    }
+
+    public void setRenderingBlock(Block block) {
+        this.renderingBlock = block;
+    }
+
+    public Block getRenderingBlock() {
+        return this.renderingBlock;
     }
 
     private static boolean blockBoxContains(StructureBoundingBox box, int x, int y, int z) {

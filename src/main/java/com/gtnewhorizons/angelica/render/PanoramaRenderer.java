@@ -1,7 +1,15 @@
 package com.gtnewhorizons.angelica.render;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.uniform.GlUniformFloat2v;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.client.rendering.GlUniformFloat2v;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.MathHelper;
 import net.minecraft.util.ResourceLocation;
@@ -18,7 +26,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.util.function.Function;
@@ -82,7 +89,7 @@ public class PanoramaRenderer {
         fboB = createFbo(texB);
 
         buildCubeGeometry();
-        emptyVao = GL30.glGenVertexArrays();
+        emptyVao = GLSMVertexInput.glGenVertexArrays();
         initShaders();
     }
 
@@ -95,13 +102,17 @@ public class PanoramaRenderer {
         blurProgram.unbind();
     }
 
-    private static <T> GlProgram<T> loadProgram(String name, String vertBase, String fragBase, Function<ShaderBindingContext, T> factory) {
+    public static <T> GlProgram<T> loadProgram(String name, String vertBase, String fragBase, Function<ShaderBindingContext, T> factory) {
+        return loadProgram(name, vertBase, fragBase, ShaderConstants.EMPTY, factory);
+    }
+
+    public static <T> GlProgram<T> loadProgram(String name, String vertBase, String fragBase, ShaderConstants fragConstants, Function<ShaderBindingContext, T> factory) {
         final GlShader vert = ShaderLoader.loadShader(ShaderType.VERTEX, vertBase + ".vert", ShaderConstants.EMPTY);
-        final GlShader frag = ShaderLoader.loadShader(ShaderType.FRAGMENT, fragBase + ".frag", ShaderConstants.EMPTY);
+        final GlShader frag = ShaderLoader.loadShader(ShaderType.FRAGMENT, fragBase + ".frag", fragConstants);
         try {
             final GlProgram<T> program = GlProgram.builder(name).attachShader(vert).attachShader(frag).link(factory);
             program.bind();
-            GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "u_Texture"), 0);
+            GLSMPrograms.glUniform1i(GLSMPrograms.glGetUniformLocation(program.handle(), "u_Texture"), 0);
             program.unbind();
             return program;
         } finally {
@@ -137,48 +148,48 @@ public class PanoramaRenderer {
         }
         ibuf.flip();
 
-        cubeVao = GL30.glGenVertexArrays();
-        GL30.glBindVertexArray(cubeVao);
+        cubeVao = GLSMVertexInput.glGenVertexArrays();
+        GLSMVertexInput.glBindVertexArray(cubeVao);
 
-        cubeVbo = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, cubeVbo);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, vbuf, GL15.GL_STATIC_DRAW);
+        cubeVbo = GLSMBuffers.glGenBuffers();
+        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, cubeVbo);
+        GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, vbuf, GL15.GL_STATIC_DRAW);
 
-        GL20.glEnableVertexAttribArray(0);
-        GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, VERTEX_STRIDE, 0);
-        GL20.glEnableVertexAttribArray(1);
-        GL20.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, VERTEX_STRIDE, 12);
-        GL20.glEnableVertexAttribArray(2);
-        GL20.glVertexAttribPointer(2, 1, GL11.GL_FLOAT, false, VERTEX_STRIDE, 20);
+        GLSMVertexInput.glEnableVertexAttribArray(0);
+        GLSMVertexInput.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, VERTEX_STRIDE, 0);
+        GLSMVertexInput.glEnableVertexAttribArray(1);
+        GLSMVertexInput.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, VERTEX_STRIDE, 12);
+        GLSMVertexInput.glEnableVertexAttribArray(2);
+        GLSMVertexInput.glVertexAttribPointer(2, 1, GL11.GL_FLOAT, false, VERTEX_STRIDE, 20);
 
-        cubeIbo = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, cubeIbo);
-        GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, ibuf, GL15.GL_STATIC_DRAW);
+        cubeIbo = GLSMBuffers.glGenBuffers();
+        GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, cubeIbo);
+        GLSMBuffers.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, ibuf, GL15.GL_STATIC_DRAW);
 
-        GL30.glBindVertexArray(0);
+        GLSMVertexInput.glBindVertexArray(0);
     }
 
     private static int createTexture() {
-        final int tex = GL11.glGenTextures();
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
-        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, FBO_SIZE, FBO_SIZE, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        final int tex = GLSMTextures.glGenTextures();
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, FBO_SIZE, FBO_SIZE, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         return tex;
     }
 
     private static int createFbo(int colorTex) {
-        final int fbo = GL30.glGenFramebuffers();
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
-        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, colorTex, 0);
-        final int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+        final int fbo = GLSMFramebuffer.glGenFramebuffers();
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
+        GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, colorTex, 0);
+        final int status = GLSMFramebuffer.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
         if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
             throw new RuntimeException("Panorama FBO incomplete: 0x" + Integer.toHexString(status));
         }
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         return fbo;
     }
 
@@ -186,35 +197,35 @@ public class PanoramaRenderer {
         if (!initialized) return;
         initialized = false;
         if (fboA != 0) {
-            GL30.glDeleteFramebuffers(fboA);
+            GLSMFramebuffer.glDeleteFramebuffers(fboA);
             fboA = 0;
         }
         if (fboB != 0) {
-            GL30.glDeleteFramebuffers(fboB);
+            GLSMFramebuffer.glDeleteFramebuffers(fboB);
             fboB = 0;
         }
         if (texA != 0) {
-            GL11.glDeleteTextures(texA);
+            GLSMTextures.glDeleteTextures(texA);
             texA = 0;
         }
         if (texB != 0) {
-            GL11.glDeleteTextures(texB);
+            GLSMTextures.glDeleteTextures(texB);
             texB = 0;
         }
         if (cubeVao != 0) {
-            GL30.glDeleteVertexArrays(cubeVao);
+            GLSMVertexInput.glDeleteVertexArrays(cubeVao);
             cubeVao = 0;
         }
         if (cubeVbo != 0) {
-            GL15.glDeleteBuffers(cubeVbo);
+            GLSMBuffers.glDeleteBuffers(cubeVbo);
             cubeVbo = 0;
         }
         if (cubeIbo != 0) {
-            GL15.glDeleteBuffers(cubeIbo);
+            GLSMBuffers.glDeleteBuffers(cubeIbo);
             cubeIbo = 0;
         }
         if (emptyVao != 0) {
-            GL30.glDeleteVertexArrays(emptyVao);
+            GLSMVertexInput.glDeleteVertexArrays(emptyVao);
             emptyVao = 0;
         }
         if (cubeProgram != null) {
@@ -234,53 +245,54 @@ public class PanoramaRenderer {
     public void renderSkybox(int panoramaTimer, float partialTicks, ResourceLocation[] panoramaPaths, Minecraft mc, int screenWidth, int screenHeight, float zLevel) {
         init();
 
-        GLStateManager.glColorMask(true, true, true, true);
-        GLStateManager.disableCull();
-        GLStateManager.disableScissorTest();
-        GLStateManager.disableDepthTest();
+        GLSMBlend.glColorMask(true, true, true, true);
+        GLSMRasterizer.disableCull();
+        GLSMRasterizer.disableScissorTest();
+        GLSMDepthStencilAlpha.disableDepthTest();
 
         mc.getFramebuffer().unbindFramebuffer();
-        GL11.glViewport(0, 0, FBO_SIZE, FBO_SIZE);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboA);
-        GL11.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        GLSMRasterizer.glViewport(0, 0, FBO_SIZE, FBO_SIZE);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboA);
+        GLSMBlend.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
 
         drawCubeFaces(panoramaTimer, partialTicks, panoramaPaths, mc);
 
-        GLStateManager.disableBlend();
+        GLSMBlend.disableBlend();
         blurProgram.bind();
-        GL30.glBindVertexArray(emptyVao);
-        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMVertexInput.glBindVertexArray(emptyVao);
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
         final BlurUniforms bu = blurProgram.getInterface();
 
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboB);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texA);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboB);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texA);
         bu.direction.set(1.0f / FBO_SIZE, 0.0f);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboA);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texB);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboA);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texB);
         bu.direction.set(0.0f, 1.0f / FBO_SIZE);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 
         mc.getFramebuffer().bindFramebuffer(true);
-        GL11.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+        GLSMRasterizer.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
 
         blitProgram.bind();
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texA);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texA);
 
         final float f1 = screenWidth > screenHeight ? 120.0F / screenWidth : 120.0F / screenHeight;
         blitProgram.getInterface().scaleV.setFloat(screenHeight * f1 / 256.0F);
         blitProgram.getInterface().scaleU.setFloat(screenWidth * f1 / 256.0F);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 
-        GL30.glBindVertexArray(0);
+        GLSMVertexInput.glBindVertexArray(0);
         blitProgram.unbind();
 
-        GLStateManager.enableDepthTest();
-        GLStateManager.enableCull();
-        GLStateManager.enableBlend();
+        GLSMDepthStencilAlpha.disableDepthTest();
+        GLSMRasterizer.disableCull();
+        GLSMBlend.enableBlend();
+        GLSMTextures.enableTexture();
     }
 
     private void drawCubeFaces(int panoramaTimer, float partialTicks, ResourceLocation[] panoramaPaths, Minecraft mc) {
@@ -292,13 +304,13 @@ public class PanoramaRenderer {
 
         final Matrix4f proj = projScratch.setPerspective((float) Math.toRadians(120.0), 1.0f, 0.05f, 10.0f);
 
-        GLStateManager.enableBlend();
-        GLStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
-        GLStateManager.glDepthMask(false);
+        GLSMBlend.enableBlend();
+        GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        GLSMDepthStencilAlpha.glDepthMask(false);
 
         cubeProgram.bind();
-        GL30.glBindVertexArray(cubeVao);
-        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMVertexInput.glBindVertexArray(cubeVao);
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
         final CubeUniforms cu = cubeProgram.getInterface();
 
@@ -307,12 +319,12 @@ public class PanoramaRenderer {
             cu.mvp.set(mvpScratch);
 
             mc.getTextureManager().bindTexture(panoramaPaths[face]);
-            GL11.glDrawElements(GL11.GL_TRIANGLES, INDICES_PER_FACE, GL11.GL_UNSIGNED_SHORT, 0);
+            GLSMDraws.glDrawElements(GL11.GL_TRIANGLES, INDICES_PER_FACE, GL11.GL_UNSIGNED_SHORT, 0);
         }
 
-        GL30.glBindVertexArray(0);
+        GLSMVertexInput.glBindVertexArray(0);
         cubeProgram.unbind();
-        GLStateManager.glDepthMask(true);
+        GLSMDepthStencilAlpha.glDepthMask(true);
     }
 
 

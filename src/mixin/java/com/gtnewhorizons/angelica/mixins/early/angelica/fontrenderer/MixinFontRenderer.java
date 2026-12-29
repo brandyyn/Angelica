@@ -2,7 +2,16 @@ package com.gtnewhorizons.angelica.mixins.early.angelica.fontrenderer;
 
 import com.gtnewhorizon.gtnhlib.util.font.IFontParameters;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import static com.gtnewhorizons.angelica.client.font.ColorCodeUtils.FORMATTING_CHAR;
+import static com.gtnewhorizons.angelica.client.font.ColorCodeUtils.GRADIENT_LENGTH;
+import static com.gtnewhorizons.angelica.client.font.ColorCodeUtils.SECTION_X_LENGTH;
+
+import com.gtnewhorizons.angelica.client.font.ColorCodeUtils;
+import com.gtnewhorizons.angelica.client.font.FontEffectRegistry;
+import com.gtnewhorizons.angelica.compat.GTNHLibCompat;
+import com.gtnewhorizons.angelica.config.AngelicaConfig;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.mixins.interfaces.FontRendererAccessor;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -13,9 +22,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -110,16 +118,13 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     @Unique
     public BatchingFontRenderer angelica$batcher;
 
-    @Unique
-    private static final char angelica$FORMATTING_CHAR = 167; // §
-
-    @Unique
-    private static final float angelica$1_over_255 = 1.0f/255.0f; // §
-
     @Inject(method = "<init>", at = @At("TAIL"))
     private void angelica$injectBatcher(GameSettings settings, ResourceLocation fontLocation, TextureManager texManager,
         boolean unicodeMode, CallbackInfo ci) {
         angelica$batcher = new BatchingFontRenderer((FontRenderer) (Object) this, this.charWidth, this.colorCode, this.locationFontTexture);
+        if (GTNHLibCompat.HAS_TEXT_PREPROCESSOR) {
+            GTNHLibCompat.registerPreprocessor();
+        }
     }
 
     @Unique
@@ -132,10 +137,11 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
      * Batched font renderer is not compatible with display lists, and won't really
      * help performance when display lists are already being used anyway.
      */
-    @Inject(method = "drawString(Ljava/lang/String;IIIZ)I", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "drawString(Ljava/lang/String;IIIZ)I", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/gui/FontRenderer;enableAlpha()V", shift = At.Shift.AFTER, remap = false), cancellable = true)
     public void angelica$BatchedFontRendererDrawString(String text, int x, int y, int argb, boolean dropShadow, CallbackInfoReturnable<Integer> cir)
     {
-        if (GLStateManager.getListMode() == 0) {
+        if (GLSMDraws.getListMode() == 0) {
             cir.setReturnValue(angelica$drawStringBatched(text, x, y, argb, dropShadow));
         }
     }
@@ -145,7 +151,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
      */
     @Inject(method = "renderString", at = @At("HEAD"), cancellable = true)
     public void angelica$BatchedFontRendererRenderString(String text, int x, int y, int argb, boolean dropShadow, CallbackInfoReturnable<Integer> cir) {
-        if (GLStateManager.getListMode() == 0) {
+        if (GLSMDraws.getListMode() == 0) {
             cir.setReturnValue(angelica$drawStringBatched(text, x, y, argb, dropShadow));
         }
     }
@@ -158,6 +164,8 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
         }
         else
         {
+            text = ColorCodeUtils.convertAmpersandToSectionX(text);
+
             if (this.bidiFlag)
             {
                 text = this.bidiReorder(text);
@@ -172,7 +180,7 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
             this.blue = (float)(argb >> 8 & 255) / 255.0F;
             this.green = (float)(argb & 255) / 255.0F;
             this.alpha = (float)(argb >> 24 & 255) / 255.0F;
-            GLStateManager.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
             this.posX = (float)x;
             this.posY = (float)y;
             return (int) angelica$batcher.drawString(x, y, argb, dropShadow, unicodeFlag, text, 0, text.length());
@@ -186,11 +194,6 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
 
     @Override
     public void angelica$bindTexture(ResourceLocation location) { this.bindTexture(location); }
-
-    @ModifyConstant(method = "getCharWidth", constant = @Constant(intValue = 7))
-    private int angelica$maxCharWidth(int original) {
-        return Integer.MAX_VALUE;
-    }
 
     @Inject(method = "getCharWidth", at = @At("HEAD"), cancellable = true)
     public void getCharWidth(char c, CallbackInfoReturnable<Integer> cir) {
@@ -225,5 +228,118 @@ public abstract class MixinFontRenderer implements FontRendererAccessor, IFontPa
     @Override
     public float getCharWidthFine(char chr) {
         return angelica$getBatcher().getCharWidthFine(chr);
+    }
+
+    @Inject(method = "getFormatFromString", at = @At("HEAD"), cancellable = true)
+    private static void angelica$getFormatFromString(String text, CallbackInfoReturnable<String> cir) {
+        if (!AngelicaConfig.enableRGBColors) return;
+        cir.setReturnValue(angelica$extractFormat(text));
+    }
+
+    @Unique private static final StringBuilder EXTRACT_STYLES = new StringBuilder();
+    @Unique private static final StringBuilder EXTRACT_EFFECTS = new StringBuilder();
+    /** Kept apart from the effects above: a colour code clears these without clearing wave or dinnerbone. */
+    @Unique private static final StringBuilder EXTRACT_CUSTOM = new StringBuilder();
+    @Unique private static final StringBuilder EXTRACT_COLOR = new StringBuilder();
+    @Unique private static final StringBuilder EXTRACT_RESULT = new StringBuilder();
+
+    @Unique
+    private static String angelica$extractFormat(String text) {
+        text = ColorCodeUtils.convertAmpersandToSectionX(text);
+        final int len = text.length();
+        if (len < 2) return "";
+
+        String lastColor = "";
+        final StringBuilder styles = EXTRACT_STYLES; styles.setLength(0);
+        final StringBuilder effects = EXTRACT_EFFECTS; effects.setLength(0);
+        final StringBuilder custom = EXTRACT_CUSTOM; custom.setLength(0);
+
+        for (int i = 0; i < len - 1; i++) {
+            if (text.charAt(i) != FORMATTING_CHAR) continue;
+            final char code = Character.toLowerCase(text.charAt(i + 1));
+
+            if (code == 'g' && i + GRADIENT_LENGTH <= len && ColorCodeUtils.isValidSectionX(text, i + 2) && ColorCodeUtils.isValidSectionX(text, i + 2 + SECTION_X_LENGTH)) {
+                final StringBuilder cb = EXTRACT_COLOR; cb.setLength(0);
+                for (int j = 0; j < GRADIENT_LENGTH; j++) cb.append(text.charAt(i + j));
+                lastColor = cb.toString();
+                styles.setLength(0);
+                effects.setLength(0);
+                custom.setLength(0);
+                i += GRADIENT_LENGTH - 1;
+                continue;
+            }
+
+            if (code == 'x' && i + SECTION_X_LENGTH <= len && ColorCodeUtils.isValidSectionX(text, i)) {
+                final StringBuilder cb = EXTRACT_COLOR; cb.setLength(0);
+                for (int j = 0; j < SECTION_X_LENGTH; j++) cb.append(text.charAt(i + j));
+                lastColor = cb.toString();
+                styles.setLength(0);
+                effects.setLength(0);
+                custom.setLength(0);
+                i += SECTION_X_LENGTH - 1;
+                continue;
+            }
+
+            if ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f')) {
+                lastColor = ColorCodeUtils.sectionPrefix(code);
+                styles.setLength(0);
+                effects.setLength(0);
+                custom.setLength(0);
+                i++;
+            } else if (code == 'r') {
+                lastColor = "";
+                styles.setLength(0);
+                effects.setLength(0);
+                custom.setLength(0);
+                i++;
+            } else if (code >= 'k' && code <= 'o') {
+                styles.append(ColorCodeUtils.sectionPrefix(code));
+                i++;
+            } else if (code == 'u') {
+                if (i + 2 + SECTION_X_LENGTH <= len && ColorCodeUtils.isValidSectionX(text, i + 2)) {
+                    final StringBuilder cb = EXTRACT_COLOR;
+                    cb.setLength(0);
+                    for (int j = 0; j < 2 + SECTION_X_LENGTH; j++) cb.append(text.charAt(i + j));
+                    effects.append(cb);
+                    i += 1 + SECTION_X_LENGTH;
+                } else {
+                    effects.append(ColorCodeUtils.sectionPrefix(code));
+                    i++;
+                }
+            } else if (code == 'q') {
+                effects.append(ColorCodeUtils.sectionPrefix(code));
+                custom.setLength(0);
+                i++;
+            } else if (code == 'z' || code == 'v') {
+                effects.append(ColorCodeUtils.sectionPrefix(code));
+                i++;
+            } else if (FontEffectRegistry.isRegistered(code)) {
+                // Every occurrence, so a pair that toggled off stays off on the next line.
+                custom.append(ColorCodeUtils.sectionPrefix(code));
+                i++;
+            } else {
+                i++;
+            }
+        }
+
+        if (styles.length() == 0 && effects.length() == 0 && custom.length() == 0) return lastColor;
+        final StringBuilder result = EXTRACT_RESULT; result.setLength(0);
+        result.append(lastColor).append(styles).append(effects).append(custom);
+        return result.toString();
+    }
+
+    @ModifyVariable(method = "getStringWidth", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private String angelica$convertBeforeWidth(String str) {
+        return ColorCodeUtils.convertAmpersandToSectionX(str);
+    }
+
+    @ModifyVariable(method = "listFormattedStringToWidth", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private String angelica$convertBeforeListWrap(String str) {
+        return ColorCodeUtils.convertAmpersandToSectionX(str);
+    }
+
+    @ModifyVariable(method = "wrapFormattedStringToWidth", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private String angelica$convertBeforeWrap(String str) {
+        return ColorCodeUtils.convertAmpersandToSectionX(str);
     }
 }

@@ -3,21 +3,30 @@ package net.coderbot.iris.samplers;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.rendering.TextureSamplers;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.GlImage;
+import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.texture.TextureAccess;
-import net.coderbot.iris.gl.texture.TextureType;
+import com.gtnewhorizons.angelica.glsm.texture.TextureType;
+import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.coderbot.iris.texture.format.TextureFormat;
+import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import org.embeddedt.embeddium.impl.render.chunk.DefaultChunkRenderer;
+import org.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 
 import java.util.Set;
 import java.util.function.IntSupplier;
@@ -29,15 +38,31 @@ public class IrisSamplers {
 
 	public static final ImmutableSet<Integer> WORLD_RESERVED_TEXTURE_UNITS = ImmutableSet.of(0, 1);
 
+	private static final ImmutableSet<Integer> PULLED_TERRAIN_RESERVED_TEXTURE_UNITS = ImmutableSet.of(0, 1, DefaultChunkRenderer.VERTEX_DATA_TEXTURE_UNIT);
+
 	// TODO: In composite programs, there shouldn't be any reserved textures.
 	// We need a way to restore these texture bindings.
 	public static final ImmutableSet<Integer> COMPOSITE_RESERVED_TEXTURE_UNITS = ImmutableSet.of(1);
 
+	public static final int USAGE_DEPTHTEX1 = 1;
+	public static final int USAGE_DEPTHTEX2 = 2;
+	public static final int USAGE_SHADOWTEX1 = 4;
+
 	private static GlSampler SHADOW_SAMPLER_NEAREST;
 	private static GlSampler SHADOW_SAMPLER_LINEAR;
+	private static GlSampler MIPPED_NEAREST_NEAREST;
+	private static GlSampler MIPPED_NEAREST_HW;
+	private static GlSampler MIPPED_LINEAR_HW;
 
 	private IrisSamplers() {
 		// no construction allowed
+	}
+
+	public static ProgramSamplers.Builder terrainSamplerBuilder(int programId) {
+		final boolean pulled = RenderSystem.getUniformLocation(programId, VertexFetchGenerator.VERTEX_DATA_SAMPLER) != -1;
+		final ProgramSamplers.Builder builder = ProgramSamplers.builder(programId, pulled ? PULLED_TERRAIN_RESERVED_TEXTURE_UNITS : WORLD_RESERVED_TEXTURE_UNITS);
+		if (pulled) builder.addExternalSampler(DefaultChunkRenderer.VERTEX_DATA_TEXTURE_UNIT, VertexFetchGenerator.VERTEX_DATA_SAMPLER);
+		return builder;
 	}
 
 	public static void initRenderer() {
@@ -45,8 +70,30 @@ public class IrisSamplers {
 			// Leave as null - callers handle null gracefully
 			return;
 		}
-		SHADOW_SAMPLER_NEAREST = new GlSampler(false, false, true, true);
-		SHADOW_SAMPLER_LINEAR = new GlSampler(true, false, true, true);
+		SHADOW_SAMPLER_NEAREST = new GlSampler(false, false, false, true, true, true);
+		SHADOW_SAMPLER_LINEAR = new GlSampler(true, true, false, true, true, true);
+		MIPPED_NEAREST_NEAREST = new GlSampler(false, false, true, false, false, true);
+		MIPPED_NEAREST_HW = new GlSampler(false, true, true, true, true, true);
+		MIPPED_LINEAR_HW = new GlSampler(true, true, true, true, true, true);
+	}
+
+	public static GlSampler hardwareShadowSampler(boolean linear, boolean mipped) {
+		if (mipped) return linear ? MIPPED_LINEAR_HW : MIPPED_NEAREST_HW;
+		return linear ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST;
+	}
+
+	public static GlSampler getTerrainSampler(int anisotropy) {
+		if (BlockRenderingSettings.INSTANCE.breaksAnisotropy()) {
+			anisotropy = 1;
+		}
+		return TextureSamplers.getTerrainSampler(false, anisotropy);
+	}
+
+	public static GlSampler getPbrSampler(TextureFormat format, PBRType type, int anisotropy) {
+		if (format != null && !format.canInterpolateValues(type)) {
+			return MIPPED_NEAREST_NEAREST;
+		}
+		return getTerrainSampler(anisotropy);
 	}
 
 	public static void addRenderTargetSamplers(SamplerHolder samplers, Supplier<ImmutableSet<Integer>> flipped,
@@ -74,24 +121,28 @@ public class IrisSamplers {
 
 			// TODO: How do custom textures interact with aliases?
 
+			final boolean used;
 			if (i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
 				final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i);
 
 				// colortex0 is the default sampler in fullscreen passes
 				if (i == 0 && isFullscreenPass) {
-					samplers.addDefaultSampler(texture, name, legacyName);
+					used = samplers.addDefaultSampler(texture, name, legacyName);
 				} else {
-					samplers.addDynamicSampler(texture, name, legacyName);
+					used = samplers.addDynamicSampler(texture, name, legacyName);
 				}
 			} else {
-				samplers.addDynamicSampler(texture, name);
+				used = samplers.addDynamicSampler(texture, name);
+			}
+
+			if (used) {
+				renderTargets.createIfUnsure(index);
 			}
 		}
 
-		// Add the DH depth textures (stub implementation returns 0 until DH is integrated)
-		if (pipeline != null) {
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTex(), (GlSampler) null, "dhDepthTex", "dhDepthTex0");
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTexNoTranslucent(), (GlSampler) null, "dhDepthTex1");
+		if (pipeline != null && DHCompat.isPresent()) {
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTex(), "dhDepthTex", "dhDepthTex0");
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTexNoTranslucent(), "dhDepthTex1");
 		}
 	}
 
@@ -120,8 +171,8 @@ public class IrisSamplers {
 		return false;
 	}
 
-	public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets shadowRenderTargets, ImmutableSet<Integer> flipped, boolean separateHardwareSamplers) {
-		boolean usesShadows;
+	public static int addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets shadowRenderTargets, ImmutableSet<Integer> flipped, boolean separateHardwareSamplers) {
+		int usage = 0;
 
 		// TODO: figure this out from parsing the shader source code to be 100% compatible with the legacy
 		// shader packs that rely on this behavior.
@@ -129,16 +180,19 @@ public class IrisSamplers {
 
 		// Get the appropriate sampler for hardware filtering
 		// If separateHardwareSamplers is true, we don't apply HW filtering to the main samplers
-		final GlSampler sampler0 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(0) ? (shadowRenderTargets.isLinearFiltered(0) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST) : null);
-		final GlSampler sampler1 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(1) ? (shadowRenderTargets.isLinearFiltered(1) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST) : null);
+		final GlSampler sampler0 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(0) ? hardwareShadowSampler(shadowRenderTargets.isLinearFiltered(0), shadowRenderTargets.isMipped(0)) : null);
+		final GlSampler sampler1 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(1) ? hardwareShadowSampler(shadowRenderTargets.isLinearFiltered(1), shadowRenderTargets.isMipped(1)) : null);
 
 		if (waterShadowEnabled) {
-			usesShadows = true;
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, sampler0, "shadowtex0", "watershadow");
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, sampler1, "shadowtex1", "shadow");
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, () -> sampler0, "shadowtex0", "watershadow");
+			if (samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, () -> sampler1, "shadowtex1", "shadow")) {
+				usage |= USAGE_SHADOWTEX1;
+			}
 		} else {
-			usesShadows = samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, sampler0, "shadowtex0", "shadow");
-			usesShadows |= samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, sampler1, "shadowtex1");
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, () -> sampler0, "shadowtex0", "shadow");
+			if (samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, () -> sampler1, "shadowtex1")) {
+				usage |= USAGE_SHADOWTEX1;
+			}
 		}
 
 		// Shadow color textures with flip support
@@ -168,16 +222,18 @@ public class IrisSamplers {
 
 		// Hardware-filtered shadow samplers for separate HW sampler access
 		if (shadowRenderTargets.isHardwareFiltered(0) && separateHardwareSamplers) {
-			final GlSampler hwSampler0 = shadowRenderTargets.isLinearFiltered(0) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST;
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, hwSampler0, "shadowtex0HW");
+			final GlSampler hwSampler0 = hardwareShadowSampler(shadowRenderTargets.isLinearFiltered(0), shadowRenderTargets.isMipped(0));
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, () -> hwSampler0, "shadowtex0HW");
 		}
 
 		if (shadowRenderTargets.isHardwareFiltered(1) && separateHardwareSamplers) {
-			final GlSampler hwSampler1 = shadowRenderTargets.isLinearFiltered(1) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST;
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, hwSampler1, "shadowtex1HW");
+			final GlSampler hwSampler1 = hardwareShadowSampler(shadowRenderTargets.isLinearFiltered(1), shadowRenderTargets.isMipped(1));
+			if (samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, () -> hwSampler1, "shadowtex1HW")) {
+				usage |= USAGE_SHADOWTEX1;
+			}
 		}
 
-		return usesShadows;
+		return usage;
 	}
 
 	public static boolean hasPBRSamplers(SamplerHolder samplers) {
@@ -198,20 +254,33 @@ public class IrisSamplers {
 			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap");
 		}
 
-		samplers.addDynamicSampler(pipeline::getCurrentNormalTexture, StateUpdateNotifiers.normalTextureChangeNotifier, "normals");
-		samplers.addDynamicSampler(pipeline::getCurrentSpecularTexture, StateUpdateNotifiers.specularTextureChangeNotifier, "specular");
+		if (pipeline instanceof DeferredWorldRenderingPipeline deferred) {
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentNormalTexture,
+				StateUpdateNotifiers.normalTextureChangeNotifier, deferred::getNormalSampler, "normals");
+			samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentSpecularTexture,
+				StateUpdateNotifiers.specularTextureChangeNotifier, deferred::getSpecularSampler, "specular");
+		}
 	}
 
-	public static void addWorldDepthSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
+	public static int addWorldDepthSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
 		samplers.addDynamicSampler(renderTargets::getDepthTexture, "depthtex0");
-		// TODO: Should depthtex2 be made available to gbuffer / shadow programs?
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
+		return addDepthCopySamplers(samplers, renderTargets);
 	}
 
-	public static void addCompositeSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
+	private static int addDepthCopySamplers(SamplerHolder samplers, RenderTargets renderTargets) {
+		int usage = 0;
+		if (samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1")) {
+			usage |= USAGE_DEPTHTEX1;
+		}
+		if (samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2")) {
+			usage |= USAGE_DEPTHTEX2;
+		}
+		return usage;
+	}
+
+	public static int addCompositeSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
 		samplers.addDynamicSampler(renderTargets::getDepthTexture, "gdepthtex", "depthtex0");
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2");
+		return addDepthCopySamplers(samplers, renderTargets);
 	}
 
 	public static void addCustomTextures(SamplerHolder samplers, Object2ObjectMap<String, TextureAccess> irisCustomTextures) {

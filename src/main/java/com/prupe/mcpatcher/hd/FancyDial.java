@@ -26,9 +26,20 @@ import org.lwjgl.opengl.EXTFramebufferObject;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GLContext;
 import org.lwjgl.util.glu.GLU;
 
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.prupe.mcpatcher.MCLogger;
 import com.prupe.mcpatcher.MCPatcherUtils;
 import com.prupe.mcpatcher.mal.resource.BlendMethod;
@@ -46,8 +57,8 @@ public class FancyDial {
     private static final double ANGLE_UNSET = Double.MAX_VALUE;
     private static final int NUM_SCRATCH_TEXTURES = 3;
 
-    private static final boolean fboSupported = GLContext.getCapabilities().GL_EXT_framebuffer_object;
-    private static final boolean gl13Supported = GLContext.getCapabilities().OpenGL13;
+    private static final boolean fboSupported = GLStateManager.capabilities.GL_EXT_framebuffer_object;
+    private static final boolean gl13Supported = GLStateManager.capabilities.OpenGL13;
     private static final boolean enableCompass = MCPatcherForgeConfig.ExtendedHD.fancyCompass;
     private static final boolean enableClock = MCPatcherForgeConfig.ExtendedHD.fancyClock;
     private static final boolean useGL13 = gl13Supported && MCPatcherForgeConfig.ExtendedHD.useGL13;
@@ -55,7 +66,7 @@ public class FancyDial {
     private static final int glAttributes;
     private static boolean initialized;
     private static boolean active;
-    private static final int drawList = GL11.glGenLists(1);
+    private static final int drawList = GLSMDraws.glGenLists(1);
 
     private static final Map<TextureAtlasSprite, ResourceLocation> setupInfo = new IdentityHashMap<>();
     private static final Map<TextureAtlasSprite, FancyDial> instances = new IdentityHashMap<>();
@@ -91,15 +102,15 @@ public class FancyDial {
         logger.config("fbo: supported=%s", fboSupported);
         logger.config("GL13: supported=%s, enabled=%s", gl13Supported, useGL13);
 
-        int bits = GL11.GL_VIEWPORT_BIT | GL11.GL_SCISSOR_BIT | GL11.GL_DEPTH_BITS | GL11.GL_LIGHTING_BIT;
+        int bits = GL11.GL_VIEWPORT_BIT | GL11.GL_SCISSOR_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_LIGHTING_BIT;
         if (useGL13) {
             bits |= GL13.GL_MULTISAMPLE_BIT;
         }
         glAttributes = bits;
 
-        GL11.glNewList(drawList, GL11.GL_COMPILE);
+        GLSMDraws.glNewList(drawList, GL11.GL_COMPILE);
         drawBox();
-        GL11.glEndList();
+        GLSMDraws.glEndList();
     }
 
     public static void setup(TextureAtlasSprite icon) {
@@ -136,18 +147,18 @@ public class FancyDial {
         if (!active) {
             return false;
         }
-        int oldFB = GL11.glGetInteger(EXTFramebufferObject.GL_FRAMEBUFFER_BINDING_EXT);
+        int oldFB = GLSMQueries.glGetInteger(EXTFramebufferObject.GL_FRAMEBUFFER_BINDING_EXT);
         if (oldFB != 0 && warnCount < 10) {
             logger.finer("rendering %s while non-default framebuffer %d is active", icon.getIconName(), oldFB);
             warnCount++;
         }
-        int oldTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int oldTexture = GLSMQueries.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 
         try {
             FancyDial instance = getInstance(icon);
             return instance != null && instance.render(itemFrameRenderer);
         } finally {
-            EXTFramebufferObject.glBindFramebufferEXT(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, oldFB);
+            GLSMFramebuffer.glBindFramebuffer(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, oldFB);
             GLAPI.glBindTexture(oldTexture);
         }
     }
@@ -271,7 +282,7 @@ public class FancyDial {
 
         outputFrames = properties.getInt("outputFrames", 0);
 
-        int glError = GL11.glGetError();
+        int glError = GLSMQueries.glGetError();
         if (glError != 0) {
             logger.severe("%s during %s setup", GLU.gluErrorString(glError), name);
             return;
@@ -367,7 +378,7 @@ public class FancyDial {
             lastItemFrameRenderer = false;
         }
 
-        int glError = GL11.glGetError();
+        int glError = GLSMQueries.glGetError();
         if (glError != 0) {
             logger.severe("%s during %s update", GLU.gluErrorString(glError), name);
             ok = false;
@@ -422,15 +433,18 @@ public class FancyDial {
     private void renderToFB(double angle, FBO fbo) {
         if (fbo != null) {
             fbo.bind();
-            renderImpl(angle);
-            fbo.unbind();
+            try {
+                renderImpl(angle);
+            } finally {
+                fbo.unbind();
+            }
         }
     }
 
     private void renderImpl(double angle) {
         for (Layer layer : layers) {
             layer.blendMethod.applyBlending();
-            GL11.glPushMatrix();
+            GLSMMatrices.glPushMatrix();
             TexturePackAPI.bindTexture(layer.textureName);
             float offsetX = layer.offsetX;
             float offsetY = layer.offsetY;
@@ -442,26 +456,26 @@ public class FancyDial {
                 scaleX += scaleXDelta;
                 scaleY += scaleYDelta;
             }
-            GL11.glTranslatef(offsetX, offsetY, 0.0f);
-            GL11.glScalef(scaleX, scaleY, 1.0f);
+            GLSMMatrices.glTranslatef(offsetX, offsetY, 0.0f);
+            GLSMMatrices.glScalef(scaleX, scaleY, 1.0f);
             float layerAngle = (float) (angle * layer.rotationMultiplier + layer.rotationOffset);
-            GL11.glRotatef(layerAngle, 0.0f, 0.0f, 1.0f);
-            GL11.glCallList(drawList);
-            GL11.glPopMatrix();
+            GLSMMatrices.glRotatef(layerAngle, 0.0f, 0.0f, 1.0f);
+            GLSMDraws.glCallList(drawList);
+            GLSMMatrices.glPopMatrix();
         }
     }
 
     private static void drawBox() {
-        GL11.glBegin(GL11.GL_QUADS);
-        GL11.glTexCoord2f(0.0f, 0.0f);
-        GL11.glVertex3f(-1.0f, -1.0f, 0.0f);
-        GL11.glTexCoord2f(1.0f, 0.0f);
-        GL11.glVertex3f(1.0f, -1.0f, 0.0f);
-        GL11.glTexCoord2f(1.0f, 1.0f);
-        GL11.glVertex3f(1.0f, 1.0f, 0.0f);
-        GL11.glTexCoord2f(0.0f, 1.0f);
-        GL11.glVertex3f(-1.0f, 1.0f, 0.0f);
-        GL11.glEnd();
+        GLSMDraws.glBegin(GL11.GL_QUADS);
+        GLSMCurrentAttribs.glTexCoord2f(0.0f, 0.0f);
+        GLSMDraws.glVertex3f(-1.0f, -1.0f, 0.0f);
+        GLSMCurrentAttribs.glTexCoord2f(1.0f, 0.0f);
+        GLSMDraws.glVertex3f(1.0f, -1.0f, 0.0f);
+        GLSMCurrentAttribs.glTexCoord2f(1.0f, 1.0f);
+        GLSMDraws.glVertex3f(1.0f, 1.0f, 0.0f);
+        GLSMCurrentAttribs.glTexCoord2f(0.0f, 1.0f);
+        GLSMDraws.glVertex3f(-1.0f, 1.0f, 0.0f);
+        GLSMDraws.glEnd();
     }
 
     private void finish() {
@@ -602,13 +616,13 @@ public class FancyDial {
             this.width = width;
             this.height = height;
 
-            frameBuffer = EXTFramebufferObject.glGenFramebuffersEXT();
+            frameBuffer = GLSMFramebuffer.glGenFramebuffers();
             if (frameBuffer < 0) {
                 throw new RuntimeException("could not get framebuffer object");
             }
             GLAPI.glBindTexture(texture);
-            EXTFramebufferObject.glBindFramebufferEXT(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
-            EXTFramebufferObject.glFramebufferTexture2DEXT(
+            GLSMFramebuffer.glBindFramebuffer(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
+            GLSMFramebuffer.glFramebufferTexture2D(
                 EXTFramebufferObject.GL_FRAMEBUFFER_EXT,
                 EXTFramebufferObject.GL_COLOR_ATTACHMENT0_EXT,
                 GL11.GL_TEXTURE_2D,
@@ -617,75 +631,75 @@ public class FancyDial {
         }
 
         void bind() {
-            EXTFramebufferObject.glBindFramebufferEXT(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
+            GLSMFramebuffer.glBindFramebuffer(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
 
-            GL11.glPushAttrib(glAttributes);
-            GL11.glViewport(x0, y0, width, height);
-            GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            GL11.glScissor(x0, y0, width, height);
+            GLSMAttribStack.glPushAttrib(glAttributes);
+            GLSMRasterizer.glViewport(x0, y0, width, height);
+            GLSMEnable.glEnable(GL11.GL_SCISSOR_TEST);
+            GLSMRasterizer.glScissor(x0, y0, width, height);
 
             lightmapEnabled = false;
             if (gl13Supported) {
-                GL13.glActiveTexture(GL13.GL_TEXTURE1);
-                lightmapEnabled = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+                lightmapEnabled = GLSMEnable.glIsEnabled(GL11.GL_TEXTURE_2D);
                 if (lightmapEnabled) {
-                    GL11.glDisable(GL11.GL_TEXTURE_2D);
+                    GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
                 }
-                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
             }
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-            GL11.glDisable(GL11.GL_LIGHTING);
-            GL11.glEnable(GL11.GL_ALPHA_TEST);
-            GL11.glAlphaFunc(GL11.GL_GREATER, 0.01f);
+            GLSMEnable.glEnable(GL11.GL_TEXTURE_2D);
+            GLSMEnable.glDisable(GL11.GL_DEPTH_TEST);
+            GLSMCurrentAttribs.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            GLSMEnable.glDisable(GL11.GL_LIGHTING);
+            GLSMEnable.glEnable(GL11.GL_ALPHA_TEST);
+            GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.01f);
             if (useGL13) {
-                GL11.glDisable(GL13.GL_MULTISAMPLE);
+                GLSMEnable.glDisable(GL13.GL_MULTISAMPLE);
             }
 
-            GL11.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            GLSMBlend.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
 
-            GL11.glMatrixMode(GL11.GL_PROJECTION);
-            GL11.glPushMatrix();
-            GL11.glLoadIdentity();
-            GL11.glOrtho(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f);
+            GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+            GLSMMatrices.glPushMatrix();
+            GLSMMatrices.glLoadIdentity();
+            GLSMMatrices.glOrtho(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f);
 
-            GL11.glMatrixMode(GL11.GL_MODELVIEW);
-            GL11.glPushMatrix();
-            GL11.glLoadIdentity();
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPushMatrix();
+            GLSMMatrices.glLoadIdentity();
         }
 
         void unbind() {
-            GL11.glPopAttrib();
+            GLSMAttribStack.glPopAttrib();
 
-            GL11.glMatrixMode(GL11.GL_PROJECTION);
-            GL11.glPopMatrix();
+            GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+            GLSMMatrices.glPopMatrix();
 
-            GL11.glMatrixMode(GL11.GL_MODELVIEW);
-            GL11.glPopMatrix();
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPopMatrix();
 
             if (lightmapEnabled) {
-                GL13.glActiveTexture(GL13.GL_TEXTURE1);
-                GL11.glEnable(GL11.GL_TEXTURE_2D);
-                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+                GLSMEnable.glEnable(GL11.GL_TEXTURE_2D);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
             }
-            GL11.glEnable(GL11.GL_BLEND);
+            GLSMEnable.glEnable(GL11.GL_BLEND);
             GLAPI.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
 
-            EXTFramebufferObject.glBindFramebufferEXT(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, 0);
+            GLSMFramebuffer.glBindFramebuffer(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, 0);
         }
 
         void read(ByteBuffer buffer) {
-            EXTFramebufferObject.glBindFramebufferEXT(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
+            GLSMFramebuffer.glBindFramebuffer(EXTFramebufferObject.GL_FRAMEBUFFER_EXT, frameBuffer);
             buffer.position(0);
-            GL11.glReadPixels(x0, y0, width, height, MipmapHelper.TEX_FORMAT, MipmapHelper.TEX_DATA_TYPE, buffer);
+            GLSMFramebuffer.glReadPixels(x0, y0, width, height, MipmapHelper.TEX_FORMAT, MipmapHelper.TEX_DATA_TYPE, buffer);
         }
 
         void write(ByteBuffer buffer) {
             GLAPI.glBindTexture(texture);
             buffer.position(0);
-            GL11.glTexSubImage2D(
+            GLSMTextures.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D,
                 0,
                 x0,
@@ -701,9 +715,9 @@ public class FancyDial {
             if (!deleted) {
                 deleted = true;
                 if (ownTexture) {
-                    GL11.glDeleteTextures(texture);
+                    GLSMTextures.glDeleteTextures(texture);
                 }
-                EXTFramebufferObject.glDeleteFramebuffersEXT(frameBuffer);
+                GLSMFramebuffer.glDeleteFramebuffers(frameBuffer);
             }
         }
 
@@ -714,7 +728,7 @@ public class FancyDial {
         }
 
         private static int blankTexture(int width, int height) {
-            int texture = GL11.glGenTextures();
+            int texture = GLSMTextures.glGenTextures();
             MipmapHelper.setupTexture(texture, width, height, "scratch");
             return texture;
         }

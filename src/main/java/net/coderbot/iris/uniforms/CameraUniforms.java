@@ -1,11 +1,17 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import lombok.Getter;
+import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.minecraft.client.Minecraft;
+import org.joml.Matrix3f;
 import org.joml.Vector3d;
-import org.joml.Vector3dc;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
+import org.joml.Vector3i;
+import org.joml.Vector3ic;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.ONCE;
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
@@ -15,6 +21,8 @@ import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
  */
 public class CameraUniforms {
 	private static final Minecraft client = Minecraft.getMinecraft();
+	private static final Vector3f tempVec3f = new Vector3f();
+	private static final Vector3i tempVec3i = new Vector3i();
 
 	private CameraUniforms() {
 	}
@@ -27,15 +35,44 @@ public class CameraUniforms {
 			.uniform1f(PER_FRAME, "far", CameraUniforms::getRenderDistanceInBlocks)
 			.uniform3d(PER_FRAME, "cameraPosition", tracker::getCurrentCameraPosition)
 			.uniform1f(PER_FRAME, "eyeAltitude", tracker::getCurrentCameraPositionY)
-			.uniform3d(PER_FRAME, "previousCameraPosition", tracker::getPreviousCameraPosition);
+			.uniform3d(PER_FRAME, "previousCameraPosition", tracker::getPreviousCameraPosition)
+			.uniform3i(PER_FRAME, "cameraPositionInt", () -> getCameraPositionInt(getUnshiftedCameraPosition()))
+			.uniform3f(PER_FRAME, "cameraPositionFract", () -> getCameraPositionFract(getUnshiftedCameraPosition()))
+			.uniform3i(PER_FRAME, "previousCameraPositionInt", () -> getCameraPositionInt(tracker.getPreviousCameraPositionUnshifted()))
+			.uniform3f(PER_FRAME, "previousCameraPositionFract", () -> getCameraPositionFract(tracker.getPreviousCameraPositionUnshifted()));
+	}
+
+	public static Vector3fc getCameraPositionFract(Vector3d originalPos) {
+		return tempVec3f.set(
+			(float) (originalPos.x - Math.floor(originalPos.x)),
+			(float) (originalPos.y - Math.floor(originalPos.y)),
+			(float) (originalPos.z - Math.floor(originalPos.z))
+		);
+	}
+
+	public static Vector3ic getCameraPositionInt(Vector3d originalPos) {
+		return tempVec3i.set(
+			(int) Math.floor(originalPos.x),
+			(int) Math.floor(originalPos.y),
+			(int) Math.floor(originalPos.z)
+		);
 	}
 
 	private static int getRenderDistanceInBlocks() {
-		// TODO: Should we ask the game renderer for this?
-		return client.gameSettings.renderDistanceChunks * 16;
+		int renderDistanceChunks = client.gameSettings.renderDistanceChunks;
+
+		// The default Celeritas tracker waits for all neighboring chunks before rendering a chunk.
+		// Since chunks outside the configured render distance are not loaded, this leaves the
+		// outermost ring unrendered. Shader packs use `far` for effects such as the vanilla-to-DH
+		// transition, so report the actual rendered boundary instead of the configured load radius.
+		if (DHCompat.isPresent() && !AngelicaConfig.useVanillaChunkTracking) {
+			renderDistanceChunks = Math.max(1, renderDistanceChunks - 1);
+		}
+
+		return renderDistanceChunks * 16;
 	}
 
-	public static Vector3dc getUnshiftedCameraPosition() {
+	public static Vector3d getUnshiftedCameraPosition() {
         return RenderingState.INSTANCE.getCameraPosition();
 	}
 
@@ -50,10 +87,12 @@ public class CameraUniforms {
 		private static final double TP_RANGE = 1000;
 
 		@Getter
-        private Vector3d previousCameraPosition = new Vector3d();
+		private Vector3d previousCameraPosition = new Vector3d();
 		@Getter
-        private Vector3d currentCameraPosition = new Vector3d();
+		private Vector3d currentCameraPosition = new Vector3d();
 		private final Vector3d shift = new Vector3d();
+		private Vector3d previousCameraPositionUnshifted = new Vector3d();
+		private Vector3d currentCameraPositionUnshifted = new Vector3d();
 
 		CameraPositionTracker(FrameUpdateNotifier notifier) {
 			notifier.addListener(this::update);
@@ -61,7 +100,9 @@ public class CameraUniforms {
 
 		private void update() {
 			previousCameraPosition.set(currentCameraPosition);
+			previousCameraPositionUnshifted.set(currentCameraPositionUnshifted);
 			currentCameraPosition.set(getUnshiftedCameraPosition()).add(shift);
+			currentCameraPositionUnshifted.set(getUnshiftedCameraPosition());
 
 			updateShift();
 		}
@@ -104,8 +145,12 @@ public class CameraUniforms {
 			previousCameraPosition.z += dZ;
 		}
 
-        public double getCurrentCameraPositionY() {
+		public double getCurrentCameraPositionY() {
 			return currentCameraPosition.y;
+		}
+
+		public Vector3d getPreviousCameraPositionUnshifted() {
+			return previousCameraPositionUnshifted;
 		}
 	}
 }

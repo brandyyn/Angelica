@@ -13,18 +13,24 @@ public class VertexArrayQuadView implements ModelQuadView {
     private int blockX, blockY, blockZ;
     private ModelQuadFacing lightFace;
     private int flags;
+    private int extraFlags;
 
     public VertexArrayQuadView(ChunkVertexEncoder.Vertex[] vertices) {
         this.vertices = vertices;
     }
 
     public void setup(int trueNormal, int blockX, int blockY, int blockZ) {
+        setup(trueNormal, blockX, blockY, blockZ, 0, null);
+    }
+
+    public void setup(int trueNormal, int blockX, int blockY, int blockZ, int extraFlags, ModelQuadFacing forcedLightFace) {
         this.trueNormal = trueNormal;
         this.blockX = blockX;
         this.blockY = blockY;
         this.blockZ = blockZ;
-        this.lightFace = null; // Reset cached lightFace
+        this.lightFace = forcedLightFace;
         this.flags = 0;
+        this.extraFlags = extraFlags;
     }
 
     @Override
@@ -65,7 +71,7 @@ public class VertexArrayQuadView implements ModelQuadView {
     @Override
     public int getFlags() {
         if (flags == 0) {
-            flags = ModelQuadFlags.getQuadFlags(this, getLightFace());
+            flags = ModelQuadFlags.getQuadFlags(this, getLightFace(), extraFlags);
         }
         return flags;
     }
@@ -100,6 +106,18 @@ public class VertexArrayQuadView implements ModelQuadView {
 
     @Override
     public int getComputedFaceNormal() {
+        return trueNormal;
+    }
+
+    /**
+     * Directional shading follows the geometry, never the tessellator normal. In 1.7.10 chunk rendering a normal set
+     * through setNormal has no visible effect (the face shade is baked by RenderBlocks), so no block relies on it for
+     * shading. It does stay set until the next startDrawing though, so a normal from inventory-style code early in a
+     * block would otherwise shade every later face of that block, e.g. a renderStandardBlock cube with all sides lit
+     * like the top.
+     */
+    @Override
+    public int getModFaceNormal() {
         return trueNormal;
     }
 

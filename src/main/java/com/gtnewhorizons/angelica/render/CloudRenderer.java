@@ -21,484 +21,209 @@
 
 package com.gtnewhorizons.angelica.render;
 
-import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
-import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
-import com.gtnewhorizon.gtnhlib.client.renderer.vao.IVertexArrayObject;
-import com.gtnewhorizon.gtnhlib.client.renderer.vao.VertexBufferType;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.uniform.GlUniformFloat2v;
+import com.gtnewhorizons.angelica.api.clouds.CloudLayer;
+import com.gtnewhorizons.angelica.api.clouds.CloudLayerProvider;
+import com.gtnewhorizons.angelica.compat.galaxyspace.GalaxySpaceClouds;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.states.ViewportState;
 import jss.notfine.core.Settings;
 import jss.notfine.gui.options.named.GraphicsQualityOff;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.coderbot.iris.shaderpack.CloudSetting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.EntityRenderer;
-import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Vec3;
-import org.embeddedt.embeddium.impl.gl.shader.GlProgram;
-import org.embeddedt.embeddium.impl.gl.shader.GlShader;
-import org.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
-import org.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
-import org.embeddedt.embeddium.impl.gl.shader.ShaderType;
-import org.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
-import org.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat4v;
-import org.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformInt;
-import org.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
-import org.embeddedt.embeddium.impl.render.shader.ShaderLoader;
-import org.joml.Matrix4f;
-import org.joml.Matrix4fStack;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
+import net.minecraftforge.client.IRenderHandler;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static com.gtnewhorizons.angelica.render.CloudDisc.CELLS_PER_CHUNK;
+import static com.gtnewhorizons.angelica.render.CloudDisc.MARGIN_CELLS;
+import static com.gtnewhorizons.angelica.render.CloudLayerRenderer.MODE_FANCY;
+import static com.gtnewhorizons.angelica.render.CloudLayerRenderer.MODE_FAST;
 
 public class CloudRenderer implements IResourceManagerReloadListener {
-    private static final float PX_SIZE = 1 / 256F;
 
-    private static final int TOP_SECTIONS = 12;
-    private static final int HEIGHT = 4;
-    private static final float INSET = 0.001F;
-    private static final float ALPHA = 0.8F;
-
-    private static final boolean WIREFRAME = false;
+    private static final ResourceLocation VANILLA_TEXTURE = new ResourceLocation("textures/environment/clouds.png");
+    private static final float MAX_FAR_PLANE_DISTANCE = 65536.0f;
+    private static CloudRenderer instance;
 
     private final Minecraft mc = Minecraft.getMinecraft();
-    private final ResourceLocation texture = new ResourceLocation("textures/environment/clouds.png");
-
-    private IVertexArrayObject vao;
-    private int cloudMode = -1;
-    private int renderDistance = -1;
-    private int cloudElevation = -1;
-    private int scaleMult = -1;
-
-    private int texW;
-    private int texH;
-
-    private GlProgram<CloudUniforms> program;
-    private final Matrix4f mvpScratch = new Matrix4f();
+    private final CloudRenderResources resources = new CloudRenderResources();
+    private final CloudView cloudView = new CloudView();
+    private final Map<String, CloudLayerRenderer> layers = new HashMap<>();
+    private final List<CloudLayerRenderer> drawOrder = new ArrayList<>();
+    private final Set<String> activeIds = new HashSet<>();
+    private double sortCameraY;
+    private final Comparator<CloudLayerRenderer> farthestFirst = (a, b) -> Double.compare(distanceToLayer(b.layer, sortCameraY), distanceToLayer(a.layer, sortCameraY));
+    private WorldClient world;
+    private int cloudMode = MODE_FAST, renderDistance, scaleMult = 1, lastCloudTicks;
+    private boolean enabled;
 
     public CloudRenderer() {
         ((IReloadableResourceManager) mc.getResourceManager()).registerReloadListener(this);
     }
 
-    private static CloudRenderer instance;
     public static CloudRenderer getCloudRenderer() {
-        if (instance == null)
-            instance = new CloudRenderer();
+        if (instance == null) instance = new CloudRenderer();
         return instance;
     }
 
-    private int getScale() {
-        return (cloudMode == 2 ? 12 : 8) * scaleMult;
+    public static int getCloudTextureWidth() {
+        if (instance == null) return 256;
+        final int width = instance.resources.texture(VANILLA_TEXTURE).width;
+        return width > 0 ? width : 256;
     }
 
-    private float ceilToScale(float value) {
-        final float scale = getScale();
-        return (float)Math.ceil(value / scale) * scale;
+    public static int getScaleMult() {
+        return instance != null && instance.scaleMult > 0 ? instance.scaleMult : 1;
     }
 
-    private float meshExtent() {
-        return ceilToScale(renderDistance * 4 * 16);
+    public static boolean supportsLayers(WorldClient world, IRenderHandler handler) {
+        if (world == null) return false;
+        if (handler instanceof CloudLayerProvider) return true;
+        if (world.provider instanceof CloudLayerProvider) return true;
+        return GalaxySpaceClouds.supports(world, handler);
     }
 
-    private void vertices(Tessellator tessellator) {
-        final GraphicsQualityOff cloudGraphicsQuality = (GraphicsQualityOff)Settings.MODE_CLOUDS.option.getStore();
-        final boolean fancy = cloudGraphicsQuality == GraphicsQualityOff.FANCY || cloudGraphicsQuality == GraphicsQualityOff.DEFAULT && mc.gameSettings.fancyGraphics;
-
-        final float scale = getScale();
-        final float CULL_DIST = 2 * scale;
-
-        final float bCol = fancy ? 0.7F : 1F;
-
-        final float sectEnd = meshExtent();
-        final float sectStart = -sectEnd;
-
-        final float sectStep = ceilToScale(sectEnd * 2 / TOP_SECTIONS);
-        final float sectPx = PX_SIZE / scale;
-
-        tessellator.startDrawingQuads();
-
-        float sectX0 = sectStart;
-        float sectX1 = sectX0;
-
-        while (sectX1 < sectEnd) {
-            sectX1 += sectStep;
-
-            if (sectX1 > sectEnd)
-                sectX1 = sectEnd;
-
-            float sectZ0 = sectStart;
-            float sectZ1 = sectZ0;
-
-            while (sectZ1 < sectEnd) {
-                sectZ1 += sectStep;
-
-                if (sectZ1 > sectEnd)
-                    sectZ1 = sectEnd;
-
-                final float u0 = sectX0 * sectPx;
-                final float u1 = sectX1 * sectPx;
-                final float v0 = sectZ0 * sectPx;
-                final float v1 = sectZ1 * sectPx;
-
-                // Bottom
-                tessellator.setColorRGBA_F(bCol, bCol, bCol, ALPHA);
-                tessellator.addVertexWithUV(sectX0, 0, sectZ0, u0, v0);
-                tessellator.addVertexWithUV(sectX1, 0, sectZ0, u1, v0);
-                tessellator.addVertexWithUV(sectX1, 0, sectZ1, u1, v1);
-                tessellator.addVertexWithUV(sectX0, 0, sectZ1, u0, v1);
-
-                if (fancy) {
-                    final int height = HEIGHT * scaleMult;
-                    // Top
-                    tessellator.setColorRGBA_F(1, 1, 1, ALPHA);
-                    tessellator.addVertexWithUV(sectX0, height, sectZ0, u0, v0);
-                    tessellator.addVertexWithUV(sectX0, height, sectZ1, u0, v1);
-                    tessellator.addVertexWithUV(sectX1, height, sectZ1, u1, v1);
-                    tessellator.addVertexWithUV(sectX1, height, sectZ0, u1, v0);
-
-                    float slice;
-                    float sliceCoord0;
-                    float sliceCoord1;
-
-                    for (slice = sectX0; slice < sectX1; ) {
-                        sliceCoord0 = slice * sectPx;
-                        sliceCoord1 = sliceCoord0 + PX_SIZE;
-
-                        // X sides
-                        if (slice > -CULL_DIST) {
-                            slice += INSET;
-                            tessellator.setColorRGBA_F(0.9F, 0.9F, 0.9F, ALPHA);
-                            tessellator.addVertexWithUV(slice, 0, sectZ1, sliceCoord0, v1);
-                            tessellator.addVertexWithUV(slice, height, sectZ1, sliceCoord1, v1);
-                            tessellator.addVertexWithUV(slice, height, sectZ0, sliceCoord1, v0);
-                            tessellator.addVertexWithUV(slice, 0, sectZ0, sliceCoord0, v0);
-                            slice -= INSET;
-                        }
-
-                        slice += scale;
-
-                        if (slice <= CULL_DIST) {
-                            slice -= INSET;
-                            tessellator.setColorRGBA_F(0.9F, 0.9F, 0.9F, ALPHA);
-                            tessellator.addVertexWithUV(slice, 0, sectZ0, sliceCoord0, v0);
-                            tessellator.addVertexWithUV(slice, height, sectZ0, sliceCoord1, v0);
-                            tessellator.addVertexWithUV(slice, height, sectZ1, sliceCoord1, v1);
-                            tessellator.addVertexWithUV(slice, 0, sectZ1, sliceCoord0, v1);
-                            slice += INSET;
-                        }
-                    }
-
-                    for (slice = sectZ0; slice < sectZ1; ) {
-                        sliceCoord0 = slice * sectPx;
-                        sliceCoord1 = sliceCoord0 + PX_SIZE;
-
-                        // Z sides
-                        if (slice > -CULL_DIST) {
-                            slice += INSET;
-                            tessellator.setColorRGBA_F(0.8F, 0.8F, 0.8F, ALPHA);
-                            tessellator.addVertexWithUV(sectX0, 0, slice, u0, sliceCoord0);
-                            tessellator.addVertexWithUV(sectX0, height, slice, u0, sliceCoord1);
-                            tessellator.addVertexWithUV(sectX1, height, slice, u1, sliceCoord1);
-                            tessellator.addVertexWithUV(sectX1, 0, slice, u1, sliceCoord0);
-                            slice -= INSET;
-                        }
-
-                        slice += scale;
-
-                        if (slice <= CULL_DIST) {
-                            slice -= INSET;
-                            tessellator.setColorRGBA_F(0.8F, 0.8F, 0.8F, ALPHA);
-                            tessellator.addVertexWithUV(sectX1, 0, slice, u1, sliceCoord0);
-                            tessellator.addVertexWithUV(sectX1, height, slice, u1, sliceCoord1);
-                            tessellator.addVertexWithUV(sectX0, height, slice, u0, sliceCoord1);
-                            tessellator.addVertexWithUV(sectX0, 0, slice, u0, sliceCoord0);
-                            slice += INSET;
-                        }
-                    }
-                }
-
-                sectZ0 = sectZ1;
-            }
-
-            sectX0 = sectX1;
-        }
-    }
-
-    private void dispose() {
-        if (vao != null) {
-            vao.delete();
-            vao = null;
-        }
-        if (program != null) {
-            program.delete();
-            program = null;
-        }
-    }
-
-    private void build() {
-        final DirectTessellator tessellator = TessellatorManager.startCapturingDirect();
-        this.vertices(tessellator);
-        this.vao = DirectTessellator.stopCapturingToVBO(VertexBufferType.IMMUTABLE);
-    }
-
-    private int fullCoord(double coord, int scale) {   // Corrects misalignment of UV offset when on negative coords.
-        return ((int) coord / scale) - (coord < 0 ? 1 : 0);
-    }
-
-    private boolean isBuilt() {
-        return vao != null;
+    public void invalidateWorld() {
+        this.world = null;
     }
 
     public void checkSettings() {
-        final GraphicsQualityOff cloudGraphicsQuality = (GraphicsQualityOff)Settings.MODE_CLOUDS.option.getStore();
-        final int cloudQualitySetting = cloudGraphicsQuality == GraphicsQualityOff.FANCY
-            || cloudGraphicsQuality == GraphicsQualityOff.DEFAULT && mc.gameSettings.fancyGraphics ? 2 : 1;
-        final boolean newEnabled = cloudGraphicsQuality != GraphicsQualityOff.OFF
-            && mc.gameSettings.shouldRenderClouds()
-            && mc.theWorld != null
-            && mc.theWorld.provider.isSurfaceWorld();
-        final int targetDistance = Math.max(mc.gameSettings.renderDistanceChunks, (int)Settings.RENDER_DISTANCE_CLOUDS.option.getStore());
-        final int cloudScaleMult = (int)Settings.CLOUD_SCALE.option.getStore();
-
-        if (isBuilt()
-            && (!newEnabled
-            || cloudQualitySetting != cloudMode
-            || targetDistance != renderDistance
-            || cloudScaleMult != scaleMult)) {
-            dispose();
+        if (world != mc.theWorld) {
+            clearLayers();
+            resources.clear();
+            world = mc.theWorld;
+            lastCloudTicks = 0;
         }
-
-        cloudMode = cloudQualitySetting;
-        renderDistance = targetDistance;
-        scaleMult = cloudScaleMult;
-
-        cloudElevation = mc.theWorld == null ? 128 : (int)mc.theWorld.provider.getCloudHeight();
-        //Allows the setting to work with RFG and similar without hardcoding.
-        //The minimum height check is so stuff like Aether cloud height doesn't get messed up.
-        if(cloudElevation >= 96) {
-            cloudElevation = (int)Settings.CLOUD_HEIGHT.option.getStore();
-        }
-
-        if (newEnabled && !isBuilt()) {
-            build();
-        }
-    }
-
-    private void initProgram() {
-        if (program != null) return;
-
-        final GlShader vert = ShaderLoader.loadShader(ShaderType.VERTEX, "angelica:cloud.vert", ShaderConstants.EMPTY);
-        final GlShader frag = ShaderLoader.loadShader(ShaderType.FRAGMENT, "angelica:cloud.frag", ShaderConstants.EMPTY);
-        try {
-            program = GlProgram.builder("angelica:cloud")
-                .attachShader(vert)
-                .attachShader(frag)
-                .link(CloudUniforms::new);
-        } finally {
-            vert.delete();
-            frag.delete();
-        }
-
-        final CloudUniforms u = program.getInterface();
-        final float start = renderDistance * 16.0f;
-        final float end = meshExtent();
-        final float range = end - start;
-
-        program.bind();
-        u.cloudTex.setInt(0);
-        u.fogParams.set(new float[] {
-            range != 0.0f ? -1.0f / range : 0.0f,
-            range != 0.0f ? end / range : 1.0f,
-            0.0f, 0.0f
-        });
-        program.unbind();
-    }
-
-    private void uploadFogUniforms(float partialTicks) {
-        final CloudUniforms u = program.getInterface();
-        final boolean fogEnabled = GLStateManager.getFogMode().isEnabled();
-        u.setFogEnabled(fogEnabled);
-
-        if (fogEnabled) {
-            final Vec3 sky = mc.theWorld.getSkyColor(mc.renderViewEntity, partialTicks);
-            u.setFogColor((float) sky.xCoord, (float) sky.yCoord, (float) sky.zCoord);
-        }
-    }
-
-    private static class CloudUniforms {
-        final GlUniformMatrix4f mvp;
-        final GlUniformFloat3v colorMult;
-        final GlUniformFloat2v texOffset;
-        final GlUniformFloat2v fogOrigin;
-        final GlUniformFloat4v fogParams;
-        final GlUniformFloat4v fogColor;
-        final GlUniformInt fogEnabled;
-        final GlUniformInt cloudTex;
-
-        private int lastFogEnabled = -1;
-        private float lastFogR = Float.NaN, lastFogG = Float.NaN, lastFogB = Float.NaN;
-        private float lastColorR = Float.NaN, lastColorG = Float.NaN, lastColorB = Float.NaN;
-        private final float[] fogColorBuf = new float[4];
-
-        CloudUniforms(ShaderBindingContext ctx) {
-            mvp = ctx.bindUniform("u_MVPMatrix", GlUniformMatrix4f::new);
-            colorMult = ctx.bindUniform("u_ColorMultiplier", GlUniformFloat3v::new);
-            texOffset = ctx.bindUniform("u_TexOffset", GlUniformFloat2v::new);
-            fogOrigin = ctx.bindUniform("u_FogOrigin", GlUniformFloat2v::new);
-            fogParams = ctx.bindUniform("u_FogParams", GlUniformFloat4v::new);
-            fogColor = ctx.bindUniform("u_FogColor", GlUniformFloat4v::new);
-            fogEnabled = ctx.bindUniform("u_FogEnabled", GlUniformInt::new);
-            cloudTex = ctx.bindUniform("u_CloudTexture", GlUniformInt::new);
-        }
-
-        void setFogEnabled(boolean enabled) {
-            final int val = enabled ? 1 : 0;
-            if (val != lastFogEnabled) {
-                lastFogEnabled = val;
-                fogEnabled.setInt(val);
-            }
-        }
-
-        void setFogColor(float r, float g, float b) {
-            if (r != lastFogR || g != lastFogG || b != lastFogB) {
-                lastFogR = r; lastFogG = g; lastFogB = b;
-                fogColorBuf[0] = r; fogColorBuf[1] = g; fogColorBuf[2] = b; fogColorBuf[3] = 1.0f;
-                fogColor.set(fogColorBuf);
-            }
-        }
-
-        void setColorMult(float r, float g, float b) {
-            if (r != lastColorR || g != lastColorG || b != lastColorB) {
-                lastColorR = r; lastColorG = g; lastColorB = b;
-                colorMult.set(r, g, b);
-            }
-        }
+        final GraphicsQualityOff quality = (GraphicsQualityOff) Settings.MODE_CLOUDS.option.getStore();
+        cloudMode = quality == GraphicsQualityOff.FANCY
+            || quality == GraphicsQualityOff.DEFAULT && mc.gameSettings.fancyGraphics ? MODE_FANCY : MODE_FAST;
+        renderDistance = Math.max(mc.gameSettings.renderDistanceChunks, (int) Settings.RENDER_DISTANCE_CLOUDS.option.getStore());
+        scaleMult = (int) Settings.CLOUD_SCALE.option.getStore();
+        enabled = quality != GraphicsQualityOff.OFF && mc.gameSettings.shouldRenderClouds()
+            && world != null && scaleMult > 0;
+        if (!enabled && !layers.isEmpty()) clearLayers();
     }
 
     public boolean render(int cloudTicks, float partialTicks) {
-        if (!isBuilt())
-            return false;
-
-        if (program == null) {
-            initProgram();
-            if (program == null) return false;
-        }
-
-        final Entity entity = mc.renderViewEntity;
-
-        final double totalOffset = cloudTicks + partialTicks;
-
-        final double x = entity.prevPosX + (entity.posX - entity.prevPosX) * partialTicks + totalOffset * 0.03;
-        final double y = cloudElevation - (entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks) + 0.33;
-        double z = entity.prevPosZ + (entity.posZ - entity.prevPosZ) * partialTicks;
-
-        final int scale = getScale();
-
-        if (cloudMode == 2)
-            z += 0.33 * scale;
-
-        int offU = fullCoord(x, scale);
-        int offV = fullCoord(z, scale);
-
-        GLStateManager.glPushMatrix();
-        GLStateManager.glTranslated((offU * scale) - x, y, (offV * scale) - z);
-
-        final float fogOriginX = (float)(x - offU * scale);
-        final float fogOriginZ = (float)(z - offV * scale);
-
-        offU = offU % texW;
-        offV = offV % texH;
-
-        GLStateManager.disableCull();
-
-        GLStateManager.enableBlend();
-        GLStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
-
-        final Vec3 color = mc.theWorld.getCloudColour(partialTicks);
-        float r = (float) color.xCoord;
-        float g = (float) color.yCoord;
-        float b = (float) color.zCoord;
-
-        if (mc.gameSettings.anaglyph) {
-            final float tempR = r * 0.3F + g * 0.59F + b * 0.11F;
-            final float tempG = r * 0.3F + g * 0.7F;
-            final float tempB = r * 0.3F + b * 0.7F;
-            r = tempR;
-            g = tempG;
-            b = tempB;
-        }
-
-        GLStateManager.glActiveTexture(GL13.GL_TEXTURE0);
-        mc.renderEngine.bindTexture(texture);
-        program.bind();
-
-        final CloudUniforms u = program.getInterface();
-        final Matrix4fStack mv = GLStateManager.getModelViewMatrix();
-        GLStateManager.getProjectionMatrix().mul(mv, mvpScratch);
-        u.mvp.set(mvpScratch);
-        u.texOffset.set(offU * PX_SIZE, offV * PX_SIZE);
-        u.setColorMult(r, g, b);
-        u.fogOrigin.set(fogOriginX, fogOriginZ);
-
-        uploadFogUniforms(partialTicks);
-
-        vao.bind();
-
-        // Depth pass to prevent insides rendering from the outside.
-        GLStateManager.glColorMask(false, false, false, false);
-        vao.draw();
-
-        if (!mc.gameSettings.anaglyph) {
-            GLStateManager.glColorMask(true, true, true, true);
-        } else {
-            switch (EntityRenderer.anaglyphField) {
-                case 0:
-                    GLStateManager.glColorMask(false, true, true, true);
-                    break;
-                case 1:
-                    GLStateManager.glColorMask(true, false, false, true);
-                    break;
-            }
-        }
-
-        if (WIREFRAME) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
-            GLStateManager.glLineWidth(2.0F);
-            GLStateManager.glDepthMask(false);
-            vao.draw();
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
-            GLStateManager.glDepthMask(true);
-        }
-
-        vao.draw();
-        vao.unbind(); // Unbind buffer.
-
-        program.unbind();
-
-        GLStateManager.disableBlend();
-        GLStateManager.enableCull();
-
-        GLStateManager.glPopMatrix();
-
-        return true;
+        if (mc.theWorld == null) return false;
+        return render(cloudTicks, partialTicks, mc.theWorld.provider.getCloudRenderer());
     }
 
-    private void reloadTextures() {
-        if (mc.renderEngine != null) {
-            mc.renderEngine.bindTexture(texture);
-            texW = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-            texH = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+    public boolean render(int cloudTicks, float partialTicks, IRenderHandler handler) {
+        checkSettings();
+        if (!enabled || mc.renderViewEntity == null) return false;
+        final WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        if (pipeline != null && pipeline.getCloudSetting() == CloudSetting.OFF) return false;
+        lastCloudTicks = cloudTicks;
+
+        final List<CloudLayer> descriptions = describeLayers(handler, cloudTicks, partialTicks);
+        activeIds.clear();
+        drawOrder.clear();
+        for (CloudLayer description : descriptions) {
+            if (!activeIds.add(description.id())) {
+                throw new IllegalArgumentException("Duplicate cloud layer id: " + description.id());
+            }
+            CloudLayerRenderer renderer = layers.get(description.id());
+            if (renderer != null && !renderer.texture.location.equals(description.texture())) {
+                renderer.delete();
+                layers.remove(description.id());
+                renderer = null;
+            }
+            if (renderer == null) {
+                renderer = new CloudLayerRenderer(resources, resources.texture(description.texture()));
+                layers.put(description.id(), renderer);
+            }
+            renderer.configure(description, cloudMode, renderDistance, scaleMult);
+            if (description.alpha() > 0.0f) drawOrder.add(renderer);
         }
+        if (layers.size() != activeIds.size()) layers.entrySet().removeIf(entry -> {
+            if (activeIds.contains(entry.getKey())) return false;
+            entry.getValue().delete();
+            return true;
+        });
+
+        final ViewportState viewport = GLSMRasterizer.getViewportState();
+        cloudView.update(GLSMMatrices.getProjectionMatrix(), GLSMMatrices.getModelViewMatrix(), viewport.width, viewport.height);
+        final Entity view = mc.renderViewEntity;
+        final double cameraY = view.lastTickPosY + (view.posY - view.lastTickPosY) * partialTicks + cloudView.offsetY;
+        sortCameraY = cameraY;
+        drawOrder.sort(farthestFirst);
+        boolean rendered = descriptions.isEmpty();
+        for (CloudLayerRenderer renderer : drawOrder) rendered |= renderer.render(partialTicks, cloudView);
+        return rendered;
+    }
+
+    private double distanceToLayer(CloudLayer layer, double cameraY) {
+        final double bottom = layer.height() + 0.33;
+        final double top = bottom + (cloudMode == MODE_FANCY ? layer.cellHeight() * scaleMult : 0.0);
+        return Math.max(0.0, Math.max(bottom - cameraY, cameraY - top));
+    }
+
+    private List<CloudLayer> describeLayers(IRenderHandler handler, int cloudTicks, float partialTicks) {
+        if (handler instanceof CloudLayerProvider provider) {
+            return provider.getCloudLayers(world, cloudTicks, partialTicks);
+        }
+        if (world.provider instanceof CloudLayerProvider provider) {
+            return provider.getCloudLayers(world, cloudTicks, partialTicks);
+        }
+        if (GalaxySpaceClouds.supports(world, handler)) {
+            return GalaxySpaceClouds.getLayers(world, cloudTicks, partialTicks);
+        }
+        if (handler != null || !world.provider.isSurfaceWorld()) return List.of();
+        final float height = world.provider.getCloudHeight();
+        if (!Float.isFinite(height)) return List.of();
+        final Vec3 color = world.getCloudColour(partialTicks);
+        return List.of(new CloudLayer("minecraft:clouds", VANILLA_TEXTURE, height,
+            12.0f, 4.0f, 12.0f, (cloudTicks + (double) partialTicks) * 0.03 / (12.0 * scaleMult),
+            0.33000001311302185, (float) color.xCoord, (float) color.yCoord, (float) color.zCoord, CloudUniforms.ALPHA));
+    }
+
+    public float getRequiredFarPlaneDistance() {
+        checkSettings();
+        if (!enabled || renderDistance <= 0) return 0.0f;
+        float required = 0.0f;
+        final Entity view = mc.renderViewEntity;
+        for (CloudLayer layer : describeLayers(world.provider.getCloudRenderer(), lastCloudTicks, 1.0f)) {
+            if (layer.alpha() == 0.0f) continue;
+            final float width = layer.cellWidth() * scaleMult;
+            final int radiusChunks = (int) Math.ceil(renderDistance * 64.0f / (CELLS_PER_CHUNK * width));
+            final int marginChunks = (MARGIN_CELLS + CELLS_PER_CHUNK - 1) / CELLS_PER_CHUNK;
+            float radius = (radiusChunks + marginChunks) * CELLS_PER_CHUNK * width;
+            if (cloudMode != MODE_FANCY) radius *= (float) Math.sqrt(2);
+            radius += MARGIN_CELLS * width;
+            final float cameraY = view == null ? 0.0f : (float) (view.posY + cloudView.offsetY);
+            final float verticalSlack = Math.abs(layer.height() + 0.33f - cameraY) + layer.cellHeight() * scaleMult;
+            required = Math.max(required, Math.min(radius + verticalSlack, MAX_FAR_PLANE_DISTANCE));
+        }
+        return required;
+    }
+
+    private void clearLayers() {
+        for (CloudLayerRenderer layer : layers.values()) layer.delete();
+        layers.clear();
+        drawOrder.clear();
+        activeIds.clear();
     }
 
     @Override
     public void onResourceManagerReload(IResourceManager resourceManager) {
-        reloadTextures();
-        if (program != null) {
-            program.delete();
-            program = null;
-        }
+        clearLayers();
+        resources.clear();
     }
 }

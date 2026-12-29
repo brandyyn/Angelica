@@ -1,0 +1,65 @@
+package com.gtnewhorizons.angelica.sdlgpu.glsm;
+
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+
+import java.nio.ByteBuffer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+@Tag("glsm-sdl")
+@ExtendWith(GlsmSdlFrameExtension.class)
+class GlsmSdlProxyTextureProbeTest {
+
+    private static final int[] PROXY_TARGETS = {
+        0x8063, 0x8064, 0x8070, 0x851B, 0x8C19, 0x8C1B, 0x84F7, 0x900B, 0x9101, 0x9103
+    };
+
+    private static int lightmapTexture;
+
+    @BeforeAll
+    static void boot() {
+        GlsmSdlHeadlessRig.beginFrame();
+        lightmapTexture = GlsmSdlHeadlessRig.createLightmapTexture(false);
+        GlsmSdlHeadlessRig.endFrame();
+    }
+
+    @Test
+    void proxyTargetCallsLeaveTheBoundTextureIntact() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, lightmapTexture);
+
+        final ResourceManager rm = GlsmSdlHeadlessRig.resourceManager();
+        final long handleBefore = rm.getTextureHandle(lightmapTexture);
+        final ResourceManager.TextureMeta before = rm.getTextureMeta(lightmapTexture);
+        assertNotNull(before, "lightmap meta missing before the proxy calls");
+
+        for (int target : PROXY_TARGETS) {
+            final String where = "0x" + Integer.toHexString(target);
+            GLSMTextures.glTexParameteri(target, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GLSMTextures.glTexParameterf(target, GL12.GL_TEXTURE_MIN_LOD, 4.0f);
+            GLSMTextures.glTexSubImage2D(target, 0, 0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            GLSMTextures.glCopyTexSubImage2D(target, 0, 0, 0, 0, 0, 1, 1);
+            GLSMTextures.glCopyTexImage2D(target, 0, GL11.GL_RGBA, 0, 0, 4, 4, 0);
+            GLSMTextures.glGenerateMipmap(target);
+
+            final ResourceManager.TextureMeta after = rm.getTextureMeta(lightmapTexture);
+            assertNotNull(after, where);
+            assertEquals(before.width(), after.width(), where);
+            assertEquals(before.height(), after.height(), where);
+            assertEquals(before.levels(), after.levels(), where);
+            assertEquals(before.glFormat(), after.glFormat(), where);
+            assertEquals(handleBefore, rm.getTextureHandle(lightmapTexture), where);
+        }
+
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+    }
+}
