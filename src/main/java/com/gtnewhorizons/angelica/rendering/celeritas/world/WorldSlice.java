@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.celeritas.world;
 
+import com.gtnewhorizons.angelica.api.terrain.MeshBlockAccess;
 import java.util.Arrays;
 import java.util.List;
 
@@ -51,7 +52,7 @@ import mega.fluidlogged.api.FLBlockAccess;
     @Optional.Interface(iface = "mega.fluidlogged.api.FLBlockAccess", modid = "fluidlogged"),
     @Optional.Interface(iface = "com.gtnewhorizons.liquidlogged.api.LiquidLoggedBlockAccess", modid = "liquidlogged")
 })
-public class WorldSlice implements IBlockAccessExtended, FLBlockAccess, LiquidLoggedBlockAccess {
+public class WorldSlice implements MeshBlockAccess, IBlockAccessExtended, FLBlockAccess, LiquidLoggedBlockAccess {
 
     private static final EnumSkyBlock[] LIGHT_TYPES = EnumSkyBlock.values();
 
