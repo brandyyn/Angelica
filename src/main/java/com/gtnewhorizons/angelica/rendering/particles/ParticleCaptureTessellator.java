@@ -83,7 +83,7 @@ public final class ParticleCaptureTessellator extends Tessellator {
         else replayInto(run);
     }
 
-    private void replayInto(Tessellator t) {
+    public void replayInto(Tessellator t) {
         t.setBrightness(brightness);
         if (hasColor) {
             t.setColorRGBA(color & 255, (color >> 8) & 255, (color >> 16) & 255, (color >>> 24) & 255);
