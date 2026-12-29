@@ -326,6 +326,15 @@ public final class TerrainRendering {
         }
     }
 
+    /** Request a visibility update without invalidating terrain meshes. */
+    public static void refreshVisibility() {
+        requireRenderThread();
+        final var renderer = CeleritasWorldRenderer.getInstanceOrNull();
+        if (renderer != null && renderer.getRenderSectionManager() != null) {
+            renderer.getRenderSectionManager().markGraphDirty();
+        }
+    }
+
     static void requireRenderThread() {
         if (!TessellatorManager.isOnMainThread()) {
             throw new IllegalStateException("Angelica's terrain API is render thread only");
