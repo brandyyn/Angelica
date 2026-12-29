@@ -80,6 +80,20 @@ public final class TerrainRendering {
         return terrainReloadCount;
     }
 
+    private static TerrainRegionFilter regionFilter;
+
+    /** Restore the returned filter in finally. Pass null to draw all visible regions. */
+    public static TerrainRegionFilter setRegionFilter(TerrainRegionFilter filter) {
+        requireRenderThread();
+        final TerrainRegionFilter previous = regionFilter;
+        regionFilter = filter;
+        return previous;
+    }
+
+    public static TerrainRegionFilter getRegionFilter() {
+        return regionFilter;
+    }
+
     /** Called by the world renderer when it reloads terrain */
     public static void onTerrainReload() {
         terrainReloadCount++;
@@ -90,6 +104,7 @@ public final class TerrainRendering {
         terrainDrawDepth = 0;
         terrainDrawPushed = false;
         ownAttributesDepth = 0;
+        regionFilter = null;
     }
 
     /** True when the pack wants AO in vertex colour alpha instead of multiplied into the colour */
