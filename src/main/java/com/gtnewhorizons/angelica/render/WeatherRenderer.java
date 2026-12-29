@@ -87,6 +87,7 @@ public final class WeatherRenderer {
     private static int builtY = Integer.MIN_VALUE;
     private static int builtZ = Integer.MIN_VALUE;
     private static int builtRadius = -1;
+    private static boolean builtSnow;
     private static int builtUpdateCount = Integer.MIN_VALUE;
     private static int builtCameraY = Integer.MIN_VALUE;
     private static boolean rebuiltThisFrame;
@@ -132,6 +133,7 @@ public final class WeatherRenderer {
         final Minecraft mc = Minecraft.getMinecraft();
         final WorldClient world = mc.theWorld;
         if (world.provider.getWeatherRenderer() != null) return false;
+        if (DragonAPICompat.forcingSeasonalSnow) return true;
         float strength = world.getRainStrength(1.0F);
         if (!mc.gameSettings.fancyGraphics) strength /= 2.0F;
         if (strength == 0.0F) {
@@ -232,7 +234,6 @@ public final class WeatherRenderer {
         final IRenderHandler handler = world.provider.getWeatherRenderer();
         final WeatherColumnProvider provider;
         if (handler == null) {
-            if (DragonAPICompat.forcingSeasonalSnow) return false;
             provider = null;
         } else if (handler instanceof WeatherColumnProvider columnProvider) {
             provider = columnProvider;
@@ -286,6 +287,7 @@ public final class WeatherRenderer {
         Tracy.plot(P_STRENGTH, rainStrength);
 
         if (vanillaActive) {
+            final boolean forceSnow = handler == null && DragonAPICompat.forcingSeasonalSnow;
             buildAxisTable();
             columns.update(world, entityBlockX, entityBlockZ, radius, updateCount);
             if (instanced) {
@@ -294,13 +296,15 @@ public final class WeatherRenderer {
                     || columns.revision() != builtRevision
                     || entityBlockX != builtX || entityBlockY != builtY || entityBlockZ != builtZ
                     || cameraBlockY != builtCameraY
-                    || radius != builtRadius;
+                    || radius != builtRadius || forceSnow != builtSnow;
                 if (rebuild) {
                     VANILLA.begin(entityBlockX, entityBlockZ, WeatherInstancedAttribs.SOURCE_VANILLA);
-                    VANILLA.beginLayer(RAIN_TEXTURE, WeatherInstancedAttribs.RAIN_PERIOD, 0.0F, 0.0F, WeatherInstancedAttribs.RAIN_FADE);
-                    writeColumns(world, true);
+                    if (!forceSnow) {
+                        VANILLA.beginLayer(RAIN_TEXTURE, WeatherInstancedAttribs.RAIN_PERIOD, 0.0F, 0.0F, WeatherInstancedAttribs.RAIN_FADE);
+                        writeColumns(world, true, false);
+                    }
                     VANILLA.beginLayer(SNOW_TEXTURE, WeatherInstancedAttribs.SNOW_PERIOD, WeatherInstancedAttribs.SNOW_U_DRIFT, WeatherInstancedAttribs.SNOW_V_DRIFT, WeatherInstancedAttribs.SNOW_FADE);
-                    writeColumns(world, false);
+                    writeColumns(world, false, forceSnow);
                     VANILLA.upload();
                     builtCameraY = cameraBlockY;
                     builtRevision = columns.revision();
@@ -308,11 +312,12 @@ public final class WeatherRenderer {
                     builtY = entityBlockY;
                     builtZ = entityBlockZ;
                     builtRadius = radius;
+                    builtSnow = forceSnow;
                     builtUpdateCount = updateCount;
                 }
                 rebuiltThisFrame = rebuild;
             } else {
-                renderTessellator(mc, world);
+                renderTessellator(mc, world, forceSnow);
             }
         }
 
@@ -387,7 +392,7 @@ public final class WeatherRenderer {
             ? pipeline : null;
     }
 
-    private static void writeColumns(WorldClient world, boolean wantRain) {
+    private static void writeColumns(WorldClient world, boolean wantRain, boolean forceSnow) {
         final WorldChunkManager chunkManager = world.getWorldChunkManager();
         for (int z = entityBlockZ - radius; z <= entityBlockZ + radius; z++) {
             for (int x = entityBlockX - radius; x <= entityBlockX + radius; x++) {
@@ -399,8 +404,7 @@ public final class WeatherRenderer {
                 final int top = Math.max(entityBlockY + radius, precipitationHeight);
                 if (bottom == top) continue;
 
-                final float temperature = columns.temperatureAtSlot(slot, bottom);
-                final boolean rain = chunkManager.getTemperatureAtHeight(temperature, precipitationHeight) >= 0.15F;
+                final boolean rain = !forceSnow && chunkManager.getTemperatureAtHeight(columns.temperatureAtSlot(slot, bottom), precipitationHeight) >= 0.15F;
                 if (rain != wantRain) continue;
 
                 final int lightY = Math.max(precipitationHeight, cameraBlockY);
@@ -417,7 +421,7 @@ public final class WeatherRenderer {
         }
     }
 
-    private static void renderTessellator(Minecraft mc, WorldClient world) {
+    private static void renderTessellator(Minecraft mc, WorldClient world, boolean forceSnow) {
         final float age = updateCount + partialTicks;
         final Tessellator tessellator = Tessellator.instance;
         final WorldChunkManager chunkManager = world.getWorldChunkManager();
@@ -437,8 +441,7 @@ public final class WeatherRenderer {
 
                 final int lightY = Math.max(precipitationHeight, cameraBlockY);
                 final int light = columns.lightAtSlot(world, slot, x, z, lightY);
-                final float temperature = columns.temperatureAtSlot(slot, bottom);
-                final boolean rain = chunkManager.getTemperatureAtHeight(temperature, precipitationHeight) >= 0.15F;
+                final boolean rain = !forceSnow && chunkManager.getTemperatureAtHeight(columns.temperatureAtSlot(slot, bottom), precipitationHeight) >= 0.15F;
 
                 final int axis = (z - entityBlockZ + 16) * 32 + x - entityBlockX + 16;
                 final float halfX = axisX[axis] * 0.5F;
