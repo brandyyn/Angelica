@@ -5,6 +5,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.AngelicaMod;
 import com.gtnewhorizons.angelica.api.BlockLightProvider;
 import com.gtnewhorizons.angelica.api.TintRegistry;
+import com.gtnewhorizons.angelica.api.tesr.ModelPartBatch;
 import com.gtnewhorizons.angelica.api.tesr.ModelPartMeshBuilder;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.client.font.BatchingFontRenderer;
@@ -733,7 +734,7 @@ public final class ModelPartBatcher {
             r.bail(BailReason.RECORDING);
             return false;
         }
-        if (!r.queuePart(part, scale, builder)) {
+        if (ModelPartBatch.isImmediate() || !r.queuePart(part, scale, builder)) {
             r.liveFallbacks++;
             return false;
         }
