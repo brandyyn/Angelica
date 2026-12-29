@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm.ffp;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import lombok.Setter;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 
@@ -55,7 +56,7 @@ public class ShaderCache {
 
     void deletePrograms() {
         for (final Program program : programs) {
-            if (program != null) com.gtnewhorizons.angelica.glsm.GLStateManager.glDeleteProgram(program.getProgramId());
+            if (program != null) GLSMPrograms.glDeleteProgram(program.getProgramId());
         }
     }
 
