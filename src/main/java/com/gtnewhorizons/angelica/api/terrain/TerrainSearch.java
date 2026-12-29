@@ -1,0 +1,36 @@
+package com.gtnewhorizons.angelica.api.terrain;
+
+import com.gtnewhorizons.angelica.rendering.celeritas.CeleritasWorldRenderer;
+import org.joml.Vector3i;
+import org.joml.Vector3ic;
+
+/** Section search root for a detached camera. Leaves the camera transform and sort origin alone. */
+public final class TerrainSearch {
+    private static TerrainSearch current;
+    private final Vector3ic origin;
+    private final int radius;
+
+    /** Coordinates and horizontal radius in sections. Use a loaded section inside the world. */
+    public TerrainSearch(int x, int y, int z, int radius) {
+        if (radius < 0) throw new IllegalArgumentException("Negative search radius");
+        this.origin = new Vector3i(x, y, z);
+        this.radius = radius;
+    }
+
+    /** Set before viewport creation. Pass null to follow the camera. */
+    public static TerrainSearch set(TerrainSearch search) {
+        TerrainRendering.requireRenderThread();
+        final TerrainSearch previous = current;
+        if (previous == search) return previous;
+        current = search;
+        final var renderer = CeleritasWorldRenderer.getInstanceOrNull();
+        if (renderer != null && renderer.getRenderSectionManager() != null) {
+            renderer.getRenderSectionManager().markGraphDirty();
+        }
+        return previous;
+    }
+
+    public static TerrainSearch current() { return current; }
+    public Vector3ic origin() { return origin; }
+    public int radius() { return radius; }
+}
