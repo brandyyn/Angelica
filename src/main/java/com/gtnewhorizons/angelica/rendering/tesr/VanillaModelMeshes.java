@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.api.tesr.ModelMeshFilter;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshBuilder;
@@ -18,6 +19,14 @@ import java.util.Map;
 
 /** Cached-mesh entry points for the vanilla chest/sign/skull TESR mixins. */
 public final class VanillaModelMeshes {
+    private static ModelMeshFilter filter;
+
+    public static ModelMeshFilter setFilter(ModelMeshFilter replacement) {
+        final var previous = filter;
+        filter = replacement;
+        return previous;
+    }
+
 
     private static final float MODEL_SCALE = 0.0625f;
     private static final float LID_CLOSED_EPS = 1.0e-4f;
@@ -43,6 +52,10 @@ public final class VanillaModelMeshes {
     private VanillaModelMeshes() {}
 
     public static void renderChest(ModelChest model, ResourceLocation texture, boolean isDouble) {
+        if (filter != null && filter.renderDirectly(model, texture)) {
+            model.renderAll();
+            return;
+        }
         final float lidAngle = model.chestLid.rotateAngleX;
         final ChestKeys keys = chestKeys(texture, isDouble);
         if (Math.abs(lidAngle) <= LID_CLOSED_EPS) {
@@ -76,13 +89,17 @@ public final class VanillaModelMeshes {
     }
 
     public static void renderSign(ModelSign model) {
+        if (filter != null && filter.renderDirectly(model, SIGN_TEXTURE)) {
+            model.renderSign();
+            return;
+        }
         final boolean standing = model.signStick.showModel;
         BUILDER.set(SIGN_TEXTURE, MODEL_SCALE, model.signBoard, standing ? model.signStick : null, null);
         AngelicaTesrMeshCache.INSTANCE.renderCached(standing ? KEY_SIGN_STANDING : KEY_SIGN_WALL, BUILDER);
     }
 
     public static boolean renderSkull(ModelSkeletonHead model, ResourceLocation texture, float yawDegrees, float pitchDegrees, float scale) {
-        if (texture == null) {
+        if (texture == null || (filter != null && filter.renderDirectly(model, texture))) {
             return false;
         }
         final Object key = SKULL_KEYS.computeIfAbsent(model, m -> new Object2ObjectOpenHashMap<>()).computeIfAbsent(texture, t -> new Object());
