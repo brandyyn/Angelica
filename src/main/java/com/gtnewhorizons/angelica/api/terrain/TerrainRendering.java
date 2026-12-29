@@ -46,6 +46,19 @@ public final class TerrainRendering {
     private static boolean terrainDrawPushed;
     private static int ownAttributesDepth;
     private static int terrainReloadCount;
+    private static boolean fullPrecision;
+
+    /** Set before reloading terrain. Only affects the built-in terrain format without shader packs. */
+    public static boolean setFullPrecision(boolean enabled) {
+        requireRenderThread();
+        final boolean previous = fullPrecision;
+        fullPrecision = enabled;
+        return previous;
+    }
+
+    public static boolean isFullPrecision() {
+        return fullPrecision;
+    }
 
     private TerrainRendering() {}
 
