@@ -1,5 +1,6 @@
 package me.jellysquid.mods.sodium.client.gui;
 
+import com.gtnewhorizons.angelica.api.options.VideoOptions;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -178,15 +179,6 @@ public class SodiumGameOptionPages {
     public static OptionPage quality() {
         final List<OptionGroup> groups = new ArrayList<>();
 
-        final OptionImpl<GameSettings, Integer> mipmapLevels = OptionImpl.createBuilder(int.class, vanillaOpts)
-            .setName(I18n.format("options.mipmapLevels"))
-            .setTooltip(I18n.format("sodium.options.mipmap_levels.tooltip"))
-            .setControl(option -> new SliderControl(option, 0, 4, 1, ControlValueFormatter.multiplier()))
-            .setBinding((opts, value) -> opts.mipmapLevels = value, opts -> opts.mipmapLevels)
-            .setImpact(OptionImpact.MEDIUM)
-            .setFlags(OptionFlag.REQUIRES_ASSET_RELOAD)
-            .build();
-
         final OptionImpl<SodiumGameOptions, TextureFilterMode> textureFilterMode =
             OptionImpl.createBuilder(TextureFilterMode.class, sodiumOpts)
                 .setName(I18n.format("sodium.options.texture_filtering.name"))
@@ -326,8 +318,18 @@ public class SodiumGameOptionPages {
                 .build());
 
 
-        groups.add(OptionGroup.createBuilder()
-                .add(mipmapLevels)
+        final var mipmaps = OptionGroup.createBuilder();
+        if (VideoOptions.isMipmapLevelsVisible()) {
+            mipmaps.add(OptionImpl.createBuilder(int.class, vanillaOpts)
+                .setName(I18n.format("options.mipmapLevels"))
+                .setTooltip(I18n.format("sodium.options.mipmap_levels.tooltip"))
+                .setControl(option -> new SliderControl(option, 0, 4, 1, ControlValueFormatter.multiplier()))
+                .setBinding((opts, value) -> opts.mipmapLevels = value, opts -> opts.mipmapLevels)
+                .setImpact(OptionImpact.MEDIUM)
+                .setFlags(OptionFlag.REQUIRES_ASSET_RELOAD)
+                .build());
+        }
+        groups.add(mipmaps
                 .add(OptionImpl.createBuilder(MipmapGeneration.class, sodiumOpts)
                     .setName(I18n.format("sodium.options.mipmap_generation.name"))
                     .setTooltip(I18n.format("sodium.options.mipmap_generation.tooltip"))
