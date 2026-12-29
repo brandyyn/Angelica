@@ -10,6 +10,7 @@ import org.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
  * The uniform handles both cloud programs bind.
  */
 final class CloudUniforms {
+    Runnable extraUniforms;
     static final float ALPHA = 0.8f;
 
     final GlUniformMatrix4f mvp;

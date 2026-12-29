@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.render;
 
+import com.gtnewhorizons.angelica.api.shaders.BuiltinShader;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -66,10 +67,19 @@ final class CloudRenderResources {
             frag.delete();
         }
 
-        built.bind();
-        if (!untextured) built.getInterface().textureUnit.setInt(0);
-        built.unbind();
-        return built;
+        try {
+            built.getInterface().extraUniforms = (faces ? BuiltinShader.CLOUD_FACES : BuiltinShader.CLOUD).uniforms(built.handle());
+            built.bind();
+            try {
+                if (!untextured) built.getInterface().textureUnit.setInt(0);
+            } finally {
+                built.unbind();
+            }
+            return built;
+        } catch (RuntimeException | Error e) {
+            built.delete();
+            throw e;
+        }
     }
 
     static final class Texture {
