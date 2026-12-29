@@ -1,5 +1,6 @@
 package com.prupe.mcpatcher.sky;
 
+import com.gtnewhorizons.angelica.api.shaders.SkyLayerListener;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -84,9 +85,20 @@ public class SkyRenderer {
         }
     }
 
+    private static SkyLayerListener layerListener;
+
+    public static SkyLayerListener setLayerListener(SkyLayerListener listener) {
+        final var previous = layerListener;
+        layerListener = listener;
+        return previous;
+    }
+
     public static void renderAll() {
         if (active) {
             currentWorld.renderAll();
+            if (layerListener != null && rainStrength > 0.0f) {
+                layerListener.afterLayers((float) (worldTime - Math.floor(worldTime)));
+            }
         }
     }
 
