@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.compat.holoinventory.HoloInventoryReflectionCo
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.event.ClientEvent;
 import com.gtnewhorizons.angelica.event.ClientEventType;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -151,6 +152,22 @@ public class HUDCaching {
         }
     }
 
+    private static void drawOverlay(GuiIngame gui, float ticks, boolean screen, int x, int y) {
+        if (!DisplayListManager.isRecording()) {
+            gui.renderGameOverlay(ticks, screen, x, y);
+            return;
+        }
+        // Flush pending draws and matrices before suspending the recorder.
+        DisplayListManager.recordPushMatrix();
+        DisplayListManager.recordPopMatrix();
+        final var recorder = DisplayListManager.pauseRecording();
+        try {
+            gui.renderGameOverlay(ticks, screen, x, y);
+        } finally {
+            DisplayListManager.resumeRecording(recorder);
+        }
+    }
+
     public static void renderCachedHud(EntityRenderer renderer, GuiIngame ingame, float partialTicks, boolean hasScreen, int mouseX, int mouseY) {
         ClientEvent.post(ClientEventType.PRE_RENDER_GUI, renderer, partialTicks);
         ClientEvent.post(ClientEventType.PRE_RENDER_HUD, renderer, partialTicks);
@@ -166,7 +183,7 @@ public class HUDCaching {
         GLSMTextures.enableTexture();
 
         if (!AngelicaConfig.hudCachingActive || mc.displayWidth < 16 || mc.displayHeight < 16) {
-            ingame.renderGameOverlay(partialTicks, hasScreen, mouseX, mouseY);
+            drawOverlay(ingame, partialTicks, hasScreen, mouseX, mouseY);
             ClientEvent.post(ClientEventType.POST_RENDER_HUD, renderer, partialTicks);
             return;
         }
@@ -192,7 +209,7 @@ public class HUDCaching {
                 GLSMBlend.setHudCacheOverride(true);
                 if (Tracy.ENABLED) Tracy.beginZone(Z_DRAW);
                 try {
-                    ingame.renderGameOverlay(partialTicks, hasScreen, mouseX, mouseY);
+                    drawOverlay(ingame, partialTicks, hasScreen, mouseX, mouseY);
                 } finally {
                     if (Tracy.ENABLED) Tracy.endZone();
                 }
