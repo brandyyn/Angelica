@@ -59,7 +59,8 @@ DependencyHandlerScope.of(dependencies).apply {
 
     runtimeOnlyNonPublishable("com.github.GTNewHorizons:Applied-Energistics-2-Unofficial:rv3-beta-994-GTNH:dev")
     runtimeOnlyNonPublishable("com.github.GTNewHorizons:ae2stuff:0.10.19-GTNH:dev")
-    runtimeOnlyNonPublishable("com.github.GTNewHorizons:BetterLoadingScreen:1.7.9-GTNH:dev")
+    compileOnly("com.github.GTNewHorizons:BetterLoadingScreen:1.8.1-GTNH:dev") { isTransitive = false }
+    runtimeOnlyNonPublishable("com.github.GTNewHorizons:BetterLoadingScreen:1.8.1-GTNH:dev")
     runtimeOnlyNonPublishable("com.github.GTNewHorizons:BetterQuesting:3.8.72-GTNH:dev")
     runtimeOnlyNonPublishable("com.github.GTNewHorizons:BuildCraft:7.2.2:dev")
     compileOnly("com.github.GTNewHorizons:Botania:1.13.32-GTNH:dev") { isTransitive = false }
@@ -96,6 +97,7 @@ DependencyHandlerScope.of(dependencies).apply {
     shadowImplementation(project(":gpu-common")) { isTransitive = false }
     shadowImplementation(project(":sdl-gpu")) { isTransitive = false }
     runtimeOnlyNonPublishable(project(":tracy-client")) { isTransitive = false }
+    runtimeOnlyNonPublishable(project(":lwjgl-vulkan")) { isTransitive = false }
     if (System.getProperty("os.name").lowercase().contains("mac")) {
         runtimeOnlyNonPublishable(project(":moltenvk")) { isTransitive = false }
         runtimeOnlyNonPublishable(project(":kosmickrisp")) { isTransitive = false }
