@@ -14,7 +14,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
-import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.stacks.FogStateStack;
 import java.nio.FloatBuffer;
 import org.joml.Matrix4f;
@@ -95,16 +94,12 @@ public final class GLState {
         return BackendManager.RENDER_BACKEND.supportsGpuProfiling();
     }
 
-    public static boolean hasShaderManager() {
-        return ShaderManager.getInstance() != null;
-    }
-
     public static boolean depthWriteEnabled() {
         return GLSMDepthStencilAlpha.getDepthState().isEnabled();
     }
 
-    public static boolean hasDefaultDepthClear() {
-        return GLSMDepthStencilAlpha.getDepthState().getClearValue() == 1.0;
+    public static double getDepthClearValue() {
+        return GLSMDepthStencilAlpha.getDepthState().getClearValue();
     }
 
     public static int getMatrixMode() {
@@ -139,20 +134,13 @@ public final class GLState {
         return GLSMTextures.getClientActiveTextureUnit();
     }
 
-    public static int getViewportX() {
-        return GLSMRasterizer.getViewportState().x;
-    }
-
-    public static int getViewportY() {
-        return GLSMRasterizer.getViewportState().y;
-    }
-
-    public static int getViewportWidth() {
-        return GLSMRasterizer.getViewportState().width;
-    }
-
-    public static int getViewportHeight() {
-        return GLSMRasterizer.getViewportState().height;
+    /** Writes x, y, width and height in GL_VIEWPORT order. */
+    public static void getViewport(int[] dest) {
+        final var viewport = GLSMRasterizer.getViewportState();
+        dest[0] = viewport.x;
+        dest[1] = viewport.y;
+        dest[2] = viewport.width;
+        dest[3] = viewport.height;
     }
 
     public static int getBoundTextureForServerState(int unit) {
