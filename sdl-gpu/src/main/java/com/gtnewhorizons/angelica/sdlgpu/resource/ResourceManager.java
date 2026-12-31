@@ -1204,11 +1204,14 @@ public final class ResourceManager {
 
 
     private <V> V getOrCreateLocked(Int2ObjectOpenHashMap<V> map, int key, Supplier<V> factory) {
-        rLock.lock();
-        try {
-            final V s = map.get(key);
-            if (s != null) return s;
-        } finally { rLock.unlock(); }
+        final V existing;
+        if (fastRead()) {
+            existing = map.get(key);
+        } else {
+            rLock.lock();
+            try { existing = map.get(key); } finally { rLock.unlock(); }
+        }
+        if (existing != null) return existing;
         wLock.lock();
         try {
             V s = map.get(key);
@@ -1717,11 +1720,23 @@ public final class ResourceManager {
     }
 
     public static final int[] XFER_BUCKET_SIZES = { 4096, 16384, 65536, 262144, 1048576, 4194304 };
+
+    // LongArrayFIFOQueue shrinks as it drains, then grows again on the next upload burst
+    static final class TransferQueue extends LongArrayFIFOQueue {
+        @Override
+        public long dequeueLong() {
+            if (start == end) return super.dequeueLong();
+            final long handle = array[start];
+            if (++start == length) start = 0;
+            return handle;
+        }
+    }
+
     private final Object xferPoolLock = new Object();
     private final LongArrayFIFOQueue[] xferFreeBuckets = new LongArrayFIFOQueue[XFER_BUCKET_SIZES.length];
     {
         for (int i = 0; i < XFER_BUCKET_SIZES.length; i++) {
-            xferFreeBuckets[i] = new LongArrayFIFOQueue();
+            xferFreeBuckets[i] = new TransferQueue();
         }
     }
 
@@ -1792,7 +1807,7 @@ public final class ResourceManager {
         }
     }
 
-    private final LongArrayFIFOQueue batchSegmentFree = new LongArrayFIFOQueue();
+    private final LongArrayFIFOQueue batchSegmentFree = new TransferQueue();
     private final LongArrayList batchSegmentPending = new LongArrayList();
 
     private long acquireBatchSegment() {
