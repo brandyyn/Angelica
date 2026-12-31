@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.glsm.states.FogState;
 import org.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 
 /**
@@ -127,7 +128,7 @@ public final class VertexShaderGenerator {
         if (key.unitTexCoordEnabled(2)) sb.append("out vec4 v_TexCoord2;\n");
         if (key.unitTexCoordEnabled(3)) sb.append("out vec4 v_TexCoord3;\n");
         if (key.fogEnabled()) {
-            sb.append("out float v_FogCoord;\n");
+            sb.append(key.fragmentFog() == FogState.FRAGMENT_OFF ? "out float v_FogCoord;\n" : "out vec3 v_FogEye;\n");
         }
         sb.append('\n');
     }
@@ -394,6 +395,10 @@ public final class VertexShaderGenerator {
 
     private static void emitFogDistance(StringBuilder sb, VertexKey key) {
         sb.append("  // Fog distance\n");
+        if (key.fragmentFog() != FogState.FRAGMENT_OFF) {
+            sb.append("  v_FogEye = ").append(key.lineQuads() ? acrossLine("eyePos.xyz", "lineEyeOther.xyz") : "eyePos.xyz").append(";\n");
+            return;
+        }
         final String own = FfpGlsl.fogDistance(key.fogDistanceMode(), "eyePos");
         final String fog = key.lineQuads() ? acrossLine(own, FfpGlsl.fogDistance(key.fogDistanceMode(), "lineEyeOther")) : own;
         sb.append("  v_FogCoord = ").append(fog).append(";\n");
