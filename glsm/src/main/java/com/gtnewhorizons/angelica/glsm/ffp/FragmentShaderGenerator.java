@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizons.angelica.glsm.CoverageDiscard;
 import com.gtnewhorizons.angelica.glsm.DepthPeel;
+import com.gtnewhorizons.angelica.glsm.states.FogState;
 import org.lwjgl.opengl.GL11;
 import org.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 
@@ -19,23 +20,31 @@ public final class FragmentShaderGenerator {
     }
 
     public static String generate(FragmentKey key) {
+        return generate(key, VertexKey.fromPacked(0));
+    }
+
+    static String generate(FragmentKey key, VertexKey vertexKey) {
+        final int fragmentFog = vertexKey.fragmentFog();
+        final boolean mirror = vertexKey.colorMirror();
         final StringBuilder sb = new StringBuilder(2048);
         sb.append("#version 330 core\n\n");
 
-        emitInputs(sb, key);
+        emitInputs(sb, key, fragmentFog);
         emitUniforms(sb, key);
+        sb.append(mirror ? "layout(location = 0) out vec4 fragColor;\nlayout(location = 1) out vec4 mirrorColor;\n\n" : "out vec4 fragColor;\n\n");
         if (key.combinedGlint()) {
             sb.append("#define GLINT_REPLACE_ALPHA ").append(key.glintReplaceAlpha() ? 1 : 0).append('\n');
             sb.append("#define GLINT_FOG_MODE ").append(key.fogMode()).append('\n');
             sb.append("#define GLINT_ALPHA_FUNC ").append(key.alphaTestEnabled() ? key.alphaTestFunc() : 7).append('\n');
             sb.append("#define GLINT_OVERLAY ").append(key.overlayInstanced() ? 2 : key.overlayEnabled() ? 1 : 0).append('\n');
             sb.append("#define GLINT_LIGHTMAP ").append(key.nrEnabledUnits() > 1 && key.unitEnabled(1) ? 1 : 0).append('\n');
+            if (fragmentFog == FogState.FRAGMENT_RADIAL_FADE) sb.append("#define GLINT_FOG_FADE 1\n");
+            if (mirror) sb.append("#define COLOR_MIRROR 1\n");
             if (key.depthPeel()) sb.append("#define DEPTH_PEEL 1\n");
             if (key.coverageDiscard()) sb.append("#define COVERAGE_DISCARD 1\n");
             sb.append(ShaderLoader.getShaderSource("angelica:combined_glint.frag.glsl"));
             return sb.toString();
         }
-        sb.append("out vec4 fragColor;\n\n");
         if (key.textureSupersamplingSamples() > 1) {
             sb.append("#define TEXTURE_SUPERSAMPLING_SAMPLES ").append(key.textureSupersamplingSamples()).append('\n');
             sb.append(ShaderLoader.getShaderSource("angelica:texture_supersampling.glsl"));
@@ -50,16 +59,17 @@ public final class FragmentShaderGenerator {
         emitTexEnvChain(sb, key);
         emitSpecularAdd(sb, key);
         emitAlphaTest(sb, key);
-        emitFog(sb, key);
+        emitFog(sb, key, fragmentFog);
         if (key.depthPeel()) sb.append("  peelTest();\n");
         if (key.coverageDiscard()) sb.append("  coverageTest(color);\n");
         sb.append("  fragColor = color;\n");
+        if (mirror) sb.append("  mirrorColor = color;\n");
         sb.append("}\n");
 
         return sb.toString();
     }
 
-    private static void emitInputs(StringBuilder sb, FragmentKey key) {
+    private static void emitInputs(StringBuilder sb, FragmentKey key, int fragmentFog) {
         sb.append("// Inputs from vertex shader\n");
         sb.append("in vec4 v_Color;\n");
         if (key.clipDiscard()) {
@@ -78,7 +88,7 @@ public final class FragmentShaderGenerator {
             }
         }
         if (key.fogMode() != FragmentKey.FOG_NONE) {
-            sb.append("in float v_FogCoord;\n");
+            sb.append(fragmentFog == FogState.FRAGMENT_OFF ? "in float v_FogCoord;\n" : "in vec3 v_FogEye;\n#define v_FogCoord length(v_FogEye)\n");
         }
         if (hasFlatInputs(key)) {
             sb.append("flat in vec2 v_LineStart;\n");
@@ -352,7 +362,7 @@ public final class FragmentShaderGenerator {
         }
     }
 
-    private static void emitFog(StringBuilder sb, FragmentKey key) {
+    private static void emitFog(StringBuilder sb, FragmentKey key, int fragmentFog) {
         final int fogMode = key.fogMode();
         if (fogMode == FragmentKey.FOG_NONE) return;
 
@@ -360,6 +370,11 @@ public final class FragmentShaderGenerator {
         sb.append("  float f;\n");
         FfpGlsl.appendFogFactor(sb, "  ", fogMode, "v_FogCoord", "u_FogParams");
         sb.append("  f = clamp(f, 0.0, 1.0);\n");
-        sb.append("  color.rgb = mix(u_FogColor.rgb, color.rgb, f);\n");
+        if (fragmentFog == FogState.FRAGMENT_RADIAL_FADE) {
+            sb.append("  color.rgb = mix(u_FogColor.rgb, color.rgb, mix(1.0, f, clamp(color.a, 0.0, 1.0)));\n");
+            sb.append("  color.a *= f;\n");
+        } else {
+            sb.append("  color.rgb = mix(u_FogColor.rgb, color.rgb, f);\n");
+        }
     }
 }
