@@ -28,7 +28,7 @@ public final class ThreadRegistry<T extends ThreadRegistry.Owned> {
 
     public T current() {
         final T[] e = entries;
-        if (e.length == 1 && e[0].ownedByCurrentThread()) return e[0];
+        if (e.length != 0 && e[0].ownedByCurrentThread()) return e[0];
         return local.get();
     }
 
