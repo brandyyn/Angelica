@@ -16,6 +16,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value = AoFaceData.class, remap = false)
 public class MixinAoFaceData implements ExtAoFaceData {
 
+    /** Fused cache word with no light in any channel. */
+    @Unique private static final long ANGELICA$UNLIT = 0x1000_0000_1000L;
+
     @Unique private final float[] angelica$rl = new float[4];
     @Unique private final float[] angelica$gl = new float[4];
     @Unique private final float[] angelica$bl = new float[4];
@@ -86,9 +89,7 @@ public class MixinAoFaceData implements ExtAoFaceData {
     @Inject(method = "initLightData", at = @At("TAIL"))
     private void angelica$initRGBData(LightDataAccess cache, int x, int y, int z, ModelQuadFacing direction, boolean offset, CallbackInfo ci) {
         final ExtLightDataAccess rgbCache = (ExtLightDataAccess) cache;
-        final boolean doBlock = rgbCache.angelica$isRGBEnabled();
-        final boolean doSky = rgbCache.angelica$isSkyRGBEnabled();
-        if (!doBlock && !doSky) return;
+        if (!rgbCache.angelica$isRGBEnabled()) return;
 
         final int adjX, adjY, adjZ;
 
@@ -169,81 +170,49 @@ public class MixinAoFaceData implements ExtAoFaceData {
         final long c2F = (e2op && e1op) ? e1F : rgbCache.angelica$getFusedByIndex(c2Idx, c2x, c2y, c2z);
         final long c3F = (e3op && e1op) ? e1F : rgbCache.angelica$getFusedByIndex(c3Idx, c3x, c3y, c3z);
 
-        if (doBlock) {
-            final int caRGB = (int)(caF >>> 32);
-            final int e0RGB = (int)(e0F >>> 32);
-            final int e1RGB = (int)(e1F >>> 32);
-            final int e2RGB = (int)(e2F >>> 32);
-            final int e3RGB = (int)(e3F >>> 32);
-            final int c0RGB = (int)(c0F >>> 32);
-            final int c1RGB = (int)(c1F >>> 32);
-            final int c2RGB = (int)(c2F >>> 32);
-            final int c3RGB = (int)(c3F >>> 32);
-
-            final int caR = BlockLightProvider.unpackR(caRGB), caG = BlockLightProvider.unpackG(caRGB), caB = BlockLightProvider.unpackB(caRGB);
-            final int e0R = BlockLightProvider.unpackR(e0RGB), e0G = BlockLightProvider.unpackG(e0RGB), e0B = BlockLightProvider.unpackB(e0RGB);
-            final int e1R = BlockLightProvider.unpackR(e1RGB), e1G = BlockLightProvider.unpackG(e1RGB), e1B = BlockLightProvider.unpackB(e1RGB);
-            final int e2R = BlockLightProvider.unpackR(e2RGB), e2G = BlockLightProvider.unpackG(e2RGB), e2B = BlockLightProvider.unpackB(e2RGB);
-            final int e3R = BlockLightProvider.unpackR(e3RGB), e3G = BlockLightProvider.unpackG(e3RGB), e3B = BlockLightProvider.unpackB(e3RGB);
-            final int c0R = BlockLightProvider.unpackR(c0RGB), c0G = BlockLightProvider.unpackG(c0RGB), c0B = BlockLightProvider.unpackB(c0RGB);
-            final int c1R = BlockLightProvider.unpackR(c1RGB), c1G = BlockLightProvider.unpackG(c1RGB), c1B = BlockLightProvider.unpackB(c1RGB);
-            final int c2R = BlockLightProvider.unpackR(c2RGB), c2G = BlockLightProvider.unpackG(c2RGB), c2B = BlockLightProvider.unpackB(c2RGB);
-            final int c3R = BlockLightProvider.unpackR(c3RGB), c3G = BlockLightProvider.unpackG(c3RGB), c3B = BlockLightProvider.unpackB(c3RGB);
-
-            angelica$rl[0]  = (e3R + e0R + c1R + caR) * 0.25f;
-            angelica$gl[0]  = (e3G + e0G + c1G + caG) * 0.25f;
-            angelica$bl[0] = (e3B + e0B + c1B + caB) * 0.25f;
-
-            angelica$rl[1]  = (e2R + e0R + c0R + caR) * 0.25f;
-            angelica$gl[1]  = (e2G + e0G + c0G + caG) * 0.25f;
-            angelica$bl[1] = (e2B + e0B + c0B + caB) * 0.25f;
-
-            angelica$rl[2]  = (e2R + e1R + c2R + caR) * 0.25f;
-            angelica$gl[2]  = (e2G + e1G + c2G + caG) * 0.25f;
-            angelica$bl[2] = (e2B + e1B + c2B + caB) * 0.25f;
-
-            angelica$rl[3]  = (e3R + e1R + c3R + caR) * 0.25f;
-            angelica$gl[3]  = (e3G + e1G + c3G + caG) * 0.25f;
-            angelica$bl[3] = (e3B + e1B + c3B + caB) * 0.25f;
-        }
-
-        if (doSky) {
-            final int caSky = (int)(caF & 0xFFFFFFFFL);
-            final int e0Sky = (int)(e0F & 0xFFFFFFFFL);
-            final int e1Sky = (int)(e1F & 0xFFFFFFFFL);
-            final int e2Sky = (int)(e2F & 0xFFFFFFFFL);
-            final int e3Sky = (int)(e3F & 0xFFFFFFFFL);
-            final int c0Sky = (int)(c0F & 0xFFFFFFFFL);
-            final int c1Sky = (int)(c1F & 0xFFFFFFFFL);
-            final int c2Sky = (int)(c2F & 0xFFFFFFFFL);
-            final int c3Sky = (int)(c3F & 0xFFFFFFFFL);
-
-            final int caR = BlockLightProvider.unpackR(caSky), caG = BlockLightProvider.unpackG(caSky), caB = BlockLightProvider.unpackB(caSky);
-            final int e0R = BlockLightProvider.unpackR(e0Sky), e0G = BlockLightProvider.unpackG(e0Sky), e0B = BlockLightProvider.unpackB(e0Sky);
-            final int e1R = BlockLightProvider.unpackR(e1Sky), e1G = BlockLightProvider.unpackG(e1Sky), e1B = BlockLightProvider.unpackB(e1Sky);
-            final int e2R = BlockLightProvider.unpackR(e2Sky), e2G = BlockLightProvider.unpackG(e2Sky), e2B = BlockLightProvider.unpackB(e2Sky);
-            final int e3R = BlockLightProvider.unpackR(e3Sky), e3G = BlockLightProvider.unpackG(e3Sky), e3B = BlockLightProvider.unpackB(e3Sky);
-            final int c0R = BlockLightProvider.unpackR(c0Sky), c0G = BlockLightProvider.unpackG(c0Sky), c0B = BlockLightProvider.unpackB(c0Sky);
-            final int c1R = BlockLightProvider.unpackR(c1Sky), c1G = BlockLightProvider.unpackG(c1Sky), c1B = BlockLightProvider.unpackB(c1Sky);
-            final int c2R = BlockLightProvider.unpackR(c2Sky), c2G = BlockLightProvider.unpackG(c2Sky), c2B = BlockLightProvider.unpackB(c2Sky);
-            final int c3R = BlockLightProvider.unpackR(c3Sky), c3G = BlockLightProvider.unpackG(c3Sky), c3B = BlockLightProvider.unpackB(c3Sky);
-
-            angelica$skyRl[0]  = (e3R + e0R + c1R + caR) * 0.25f;
-            angelica$skyGl[0]  = (e3G + e0G + c1G + caG) * 0.25f;
-            angelica$skyBl[0] = (e3B + e0B + c1B + caB) * 0.25f;
-
-            angelica$skyRl[1]  = (e2R + e0R + c0R + caR) * 0.25f;
-            angelica$skyGl[1]  = (e2G + e0G + c0G + caG) * 0.25f;
-            angelica$skyBl[1] = (e2B + e0B + c0B + caB) * 0.25f;
-
-            angelica$skyRl[2]  = (e2R + e1R + c2R + caR) * 0.25f;
-            angelica$skyGl[2]  = (e2G + e1G + c2G + caG) * 0.25f;
-            angelica$skyBl[2] = (e2B + e1B + c2B + caB) * 0.25f;
-
-            angelica$skyRl[3]  = (e3R + e1R + c3R + caR) * 0.25f;
-            angelica$skyGl[3]  = (e3G + e1G + c3G + caG) * 0.25f;
-            angelica$skyBl[3] = (e3B + e1B + c3B + caB) * 0.25f;
-        }
+        angelica$corner(0, e3F, e0F, c1F, caF);
+        angelica$corner(1, e2F, e0F, c0F, caF);
+        angelica$corner(2, e2F, e1F, c2F, caF);
+        angelica$corner(3, e3F, e1F, c3F, caF);
     }
 
+    /** Fills unlit samples like AoFaceData.calculateCornerBrightness, or solid blocks would darken the color but not the lightmap. */
+    @Unique
+    private void angelica$corner(int i, long a, long b, long c, long d) {
+        if (a == ANGELICA$UNLIT || b == ANGELICA$UNLIT || c == ANGELICA$UNLIT || d == ANGELICA$UNLIT) {
+            final long min = angelica$minLit(angelica$minLit(a, b), angelica$minLit(c, d));
+            if (a == ANGELICA$UNLIT) a = min;
+            if (b == ANGELICA$UNLIT) b = min;
+            if (c == ANGELICA$UNLIT) c = min;
+            if (d == ANGELICA$UNLIT) d = min;
+        }
+        angelica$rl[i] = angelica$average(a, b, c, d, 40);
+        angelica$gl[i] = angelica$average(a, b, c, d, 36);
+        angelica$bl[i] = angelica$average(a, b, c, d, 32);
+        angelica$skyRl[i] = angelica$average(a, b, c, d, 8);
+        angelica$skyGl[i] = angelica$average(a, b, c, d, 4);
+        angelica$skyBl[i] = angelica$average(a, b, c, d, 0);
+    }
+
+    @Unique
+    private static float angelica$average(long a, long b, long c, long d, int shift) {
+        return ((a >>> shift & 0xF) + (b >>> shift & 0xF) + (c >>> shift & 0xF) + (d >>> shift & 0xF)) * 0.25f;
+    }
+
+    @Unique
+    private static long angelica$minLit(long a, long b) {
+        if (a == ANGELICA$UNLIT) return b;
+        if (b == ANGELICA$UNLIT) return a;
+        return angelica$lightmap(a) <= angelica$lightmap(b) ? a : b;
+    }
+
+    @Unique
+    private static int angelica$lightmap(long fused) {
+        return angelica$max((int) fused) << 4 | angelica$max((int) (fused >>> 32));
+    }
+
+    @Unique
+    private static int angelica$max(int rgb) {
+        return Math.max(BlockLightProvider.unpackR(rgb), Math.max(BlockLightProvider.unpackG(rgb), BlockLightProvider.unpackB(rgb)));
+    }
 }
