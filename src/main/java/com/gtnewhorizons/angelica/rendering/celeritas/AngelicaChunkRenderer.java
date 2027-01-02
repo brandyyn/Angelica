@@ -61,10 +61,12 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL32;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 class AngelicaChunkRenderer extends DefaultChunkRenderer {
+    private static final String TERRAIN_LIGHTING = "sodium:include/terrain_lighting.glsl";
     private static final int BLOCK_TEXTURE_UNIT = 0;
     private static final boolean GRAPHICS_STAGE_STORAGE_WRITES = RenderSystem.supportsGraphicsStageStorageWrites();
     private static final Tracy.ZoneId Z_CHUNK_BEGIN = Tracy.zoneId("chunkBegin", Tracy.COLOR_TERRAIN);
@@ -279,7 +281,9 @@ class AngelicaChunkRenderer extends DefaultChunkRenderer {
     protected GlProgram<ChunkShaderInterface> createShader(String path, ChunkShaderOptions options) {
         final ShaderConstants constants = options.constants();
         final TerrainRenderPass pass = options.pass();
-        final Map<String, String> generatedSources = VertexFetchGenerator.sources(pass.vertexType(), pass.primitiveType().getVerticesPerPrimitive(), pass.vertexFetchMode(), this.enableLegacyGLPatches);
+        final Map<String, String> generatedSources = new HashMap<>(VertexFetchGenerator.sources(pass.vertexType(), pass.primitiveType().getVerticesPerPrimitive(), pass.vertexFetchMode(), this.enableLegacyGLPatches));
+        // Celeritas skips the half texel of 1.7.10's lightmap matrix, which blends every light level with the darker one
+        generatedSources.put(TERRAIN_LIGHTING, ShaderLoader.getShaderSource(TERRAIN_LIGHTING).replace("uv / 256.0", "(uv + 8.0) / 256.0"));
         final List<GlShader> loadedShaders = new ArrayList<>();
 
         try {

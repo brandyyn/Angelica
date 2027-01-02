@@ -18,6 +18,7 @@ public class MixinAoFaceData implements ExtAoFaceData {
 
     /** Fused cache word with no light in any channel. */
     @Unique private static final long ANGELICA$UNLIT = 0x1000_0000_1000L;
+    @Unique private static final long ANGELICA$RB = 0x0F0F_0000_0F0FL;
 
     @Unique private final float[] angelica$rl = new float[4];
     @Unique private final float[] angelica$gl = new float[4];
@@ -186,17 +187,15 @@ public class MixinAoFaceData implements ExtAoFaceData {
             if (c == ANGELICA$UNLIT) c = min;
             if (d == ANGELICA$UNLIT) d = min;
         }
-        angelica$rl[i] = angelica$average(a, b, c, d, 40);
-        angelica$gl[i] = angelica$average(a, b, c, d, 36);
-        angelica$bl[i] = angelica$average(a, b, c, d, 32);
-        angelica$skyRl[i] = angelica$average(a, b, c, d, 8);
-        angelica$skyGl[i] = angelica$average(a, b, c, d, 4);
-        angelica$skyBl[i] = angelica$average(a, b, c, d, 0);
-    }
-
-    @Unique
-    private static float angelica$average(long a, long b, long c, long d, int shift) {
-        return ((a >>> shift & 0xF) + (b >>> shift & 0xF) + (c >>> shift & 0xF) + (d >>> shift & 0xF)) * 0.25f;
+        // Sums every other channel at once, a byte each
+        final long rb = (a & ANGELICA$RB) + (b & ANGELICA$RB) + (c & ANGELICA$RB) + (d & ANGELICA$RB);
+        final long g = (a >>> 4 & ANGELICA$RB) + (b >>> 4 & ANGELICA$RB) + (c >>> 4 & ANGELICA$RB) + (d >>> 4 & ANGELICA$RB);
+        angelica$rl[i] = (rb >>> 40 & 0xFF) * 0.25f;
+        angelica$gl[i] = (g >>> 32 & 0xFF) * 0.25f;
+        angelica$bl[i] = (rb >>> 32 & 0xFF) * 0.25f;
+        angelica$skyRl[i] = (rb >>> 8 & 0xFF) * 0.25f;
+        angelica$skyGl[i] = (g & 0xFF) * 0.25f;
+        angelica$skyBl[i] = (rb & 0xFF) * 0.25f;
     }
 
     @Unique
