@@ -47,7 +47,7 @@ class DeferredMeshSchedulerTest {
     }
 
     private static DeferredSectionMesh mesh(Probe probe, ChunkBuildBuffers buffers, WorldSlice slice, boolean important, long priority, boolean obsoleteAtCapture, boolean obsoleteAtFinish, boolean captureFails, boolean finishThrows) {
-        return new DeferredSectionMesh(null, null, buffers, slice, null, null, null, 0L, important, priority, 0L) {
+        return new DeferredSectionMesh(null, null, buffers, slice, null, new DeferredBlocks(), null, 0L, important, priority, 0L) {
             @Override
             public boolean isObsolete() {
                 return probe.obsoleteChecks.getAndIncrement() == 0 ? obsoleteAtCapture : obsoleteAtFinish;
@@ -57,7 +57,7 @@ class DeferredMeshSchedulerTest {
             public ChunkJobResult<ChunkBuildOutput> capture() {
                 probe.captureOrder.add(priority);
                 probe.blocksOnCapture.add(capture.blockCount());
-                capture.add(0, new int[8 * 4], 4, new int[4], new int[4], 1);
+                capture.add(0, new int[8 * 4], 4, new int[4], new int[4], 1, 0);
                 return captureFails ? new ChunkJobResult.Failure<>(new RuntimeException("capture")) : null;
             }
 

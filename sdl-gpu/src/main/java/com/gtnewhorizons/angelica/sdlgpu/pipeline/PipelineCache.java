@@ -60,6 +60,7 @@ public final class PipelineCache {
     private boolean shaderDirty = true;
     private boolean inputDirty  = true;
     private boolean usesBlendConstants;
+    private boolean blendConstantsDirty = true;
 
     private long cachedOutputHash;
     private long cachedShaderHash;
@@ -151,11 +152,21 @@ public final class PipelineCache {
     }
 
     private int[] colorTargetFormats;
+    private int paddedAlpha;
     public int depthTargetFormat;
     public boolean hasDepthTarget;
 
     public void setColorTargetFormats(int[] formats) {
+        setColorTargetFormats(formats, 0);
+    }
+
+    public void setColorTargetFormats(int[] formats, int paddedAlpha) {
         this.colorTargetFormats = formats != null && formats.length > 0 ? formats : null;
+        this.paddedAlpha = paddedAlpha;
+    }
+
+    public int storedComponents(int slot) {
+        return (paddedAlpha & 1 << slot) != 0 ? COLOR_WRITE_ALL & ~SDL_GPU_COLORCOMPONENT_A : COLOR_WRITE_ALL;
     }
 
     private int[] colorTargetFormats() {
@@ -250,7 +261,7 @@ public final class PipelineCache {
     public int packedColorWriteMasks(int slotCount) {
         int packed = 0;
         for (int i = 0; i < slotCount && i < ContextState.MAX_COLOR_ATTACHMENTS; i++) {
-            packed |= (colorWriteMasks[i] & COLOR_WRITE_ALL) << (i * COLOR_WRITE_MASK_BITS);
+            packed |= (colorWriteMasks[i] & storedComponents(i)) << (i * COLOR_WRITE_MASK_BITS);
         }
         return packed;
     }
@@ -319,11 +330,15 @@ public final class PipelineCache {
     public void markOutputDirty() {
         outputDirty = true;
         lastKey = 0L;
-        usesBlendConstants = computeUsesBlendConstants();
+        blendConstantsDirty = true;
     }
     public void markShaderDirty() { shaderDirty = true; lastKey = 0L; }
 
     public boolean usesBlendConstants() {
+        if (blendConstantsDirty) {
+            usesBlendConstants = computeUsesBlendConstants();
+            blendConstantsDirty = false;
+        }
         return usesBlendConstants;
     }
 
@@ -505,7 +520,7 @@ public final class PipelineCache {
                 h = Hashing.fmix64(h, Hashing.packHiLo(srcAlphaFactors[i], dstAlphaFactors[i]));
                 h = Hashing.fmix64(h, Hashing.packHiLo(colorBlendOps[i], alphaBlendOps[i]));
             }
-            h = Hashing.fmix64(h, colorWriteMasks[i]);
+            h = Hashing.fmix64(h, colorWriteMasks[i] & storedComponents(i));
         }
         if (stencilOn) {
             h = Hashing.fmix64(h, Hashing.packHiLo(stencilFrontCompareOp, stencilFrontFailOp));
@@ -619,7 +634,7 @@ public final class PipelineCache {
                 .src_alpha_blendfactor(blend ? srcAlphaFactors[i] : SDL_GPU_BLENDFACTOR_ONE)
                 .dst_alpha_blendfactor(blend ? dstAlphaFactors[i] : SDL_GPU_BLENDFACTOR_ZERO)
                 .alpha_blend_op(blend ? alphaBlendOps[i] : SDL_GPU_BLENDOP_ADD)
-                .color_write_mask((byte) colorWriteMasks[i])
+                .color_write_mask((byte) (colorWriteMasks[i] & storedComponents(i)))
                 .enable_color_write_mask(true);
         }
 

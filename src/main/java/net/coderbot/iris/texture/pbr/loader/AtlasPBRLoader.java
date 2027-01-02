@@ -1,10 +1,10 @@
 package net.coderbot.iris.texture.pbr.loader;
 
-import com.google.common.collect.Lists;
 import com.gtnewhorizons.angelica.compat.mojang.NativeImage;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
+import com.gtnewhorizons.angelica.mixins.interfaces.IPatchedTextureAtlasSprite;
 import com.gtnewhorizons.angelica.mixins.interfaces.ISpriteExt;
 import com.gtnewhorizons.angelica.rendering.celeritas.SpriteExtension;
 import net.coderbot.iris.Iris;
@@ -99,6 +99,27 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
         }
     }
 
+    // No .mcmeta: animated like the base texture if there are enough frames
+    static AnimationMetadataSection defaultAnimation(@Nullable AnimationMetadataSection base, int frames) {
+        if (base != null) {
+            int last = 0;
+            for (int f = 0; f < base.getFrameCount(); f++) last = Math.max(last, base.getFrameIndex(f));
+            if (last < frames) return withFrameSize(base, -1, -1);
+        }
+        return new AnimationMetadataSection(new ArrayList<>(), -1, -1, base != null ? base.getFrameTime() : 1);
+    }
+
+    // Read the base texture's .mcmeta again, its sprite has already thrown out the frames it doesn't use and renumbered the rest
+    static @Nullable AnimationMetadataSection baseAnimation(IResourceManager resourceManager, ResourceLocation image) throws IOException {
+        try {
+            final IResource resource = resourceManager.getResource(image);
+            resource.getInputStream().close();
+            return (AnimationMetadataSection) resource.getMetadata("animation");
+        } catch (FileNotFoundException e) {
+            return null;
+        }
+    }
+
     private static AnimationMetadataSection withFrameSize(AnimationMetadataSection src, int frameWidth, int frameHeight) {
         final List<AnimationFrame> frames = new ArrayList<>(src.getFrameCount());
         for (int f = 0; f < src.getFrameCount(); f++) {
@@ -132,7 +153,8 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
             NativeImage nativeImage = NativeImage.read(resource.getInputStream());
             AnimationMetadataSection animationMetadata = (AnimationMetadataSection) resource.getMetadata("animation");
             if (animationMetadata == null) {
-                animationMetadata = new AnimationMetadataSection(Lists.newArrayList(), -1, -1, -1);
+                final int frames = nativeImage.getHeight() / nativeImage.getWidth();
+                animationMetadata = defaultAnimation(frames > 1 ? baseAnimation(resourceManager, imageLocation) : null, frames);
             }
 
             final Pair<Integer, Integer> frameSize = this.getFrameSize(nativeImage.getWidth(), nativeImage.getHeight(), animationMetadata);
@@ -192,6 +214,10 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
         if (!((ISpriteExt)source).isAnimation() || !((ISpriteExt)target).isAnimation()) {
 			return;
 		}
+
+        if (source instanceof IPatchedTextureAtlasSprite patched) {
+            patched.angelica$flushDryRunTicks();
+        }
 
         final AnimationMetadataSection sourceMetadata = source.animationMetadata;
 

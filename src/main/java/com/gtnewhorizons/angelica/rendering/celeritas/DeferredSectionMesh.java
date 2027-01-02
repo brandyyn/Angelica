@@ -10,15 +10,13 @@ import org.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import org.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import org.embeddedt.embeddium.impl.util.task.CancellationToken;
 
-import java.util.List;
-
 public class DeferredSectionMesh {
     public final AngelicaChunkBuilderMeshingTask task;
     public final CancellationToken token;
     public final ChunkBuildBuffers buffers;
     public final WorldSlice slice;
     public final AngelicaBuiltRenderSectionData renderData;
-    public final List<DeferredBlock> blocks;
+    public final DeferredBlocks blocks;
     public final NbtConditionalIdMap<Block> teMap;
     public final long currentTick;
     public final boolean important;
@@ -27,7 +25,7 @@ public class DeferredSectionMesh {
     public DeferredCapture capture;
     public long mainNanos;
 
-    public DeferredSectionMesh(AngelicaChunkBuilderMeshingTask task, CancellationToken token, ChunkBuildBuffers buffers, WorldSlice slice, AngelicaBuiltRenderSectionData renderData, List<DeferredBlock> blocks, NbtConditionalIdMap<Block> teMap, long currentTick, boolean important, long priority, long workerNanos) {
+    public DeferredSectionMesh(AngelicaChunkBuilderMeshingTask task, CancellationToken token, ChunkBuildBuffers buffers, WorldSlice slice, AngelicaBuiltRenderSectionData renderData, DeferredBlocks blocks, NbtConditionalIdMap<Block> teMap, long currentTick, boolean important, long priority, long workerNanos) {
         this.task = task;
         this.token = token;
         this.buffers = buffers;
@@ -64,12 +62,14 @@ public class DeferredSectionMesh {
         public final IntArrayList blockStart = new IntArrayList();
         public final IntArrayList blockVertexCount = new IntArrayList();
         public final IntArrayList teBlockIds = new IntArrayList();
+        public final IntArrayList lightValues = new IntArrayList();
 
-        public void add(int blockIdx, int[] rawBuffer, int vertexCount, int[] states, int[] shaderIds, int teBlockId) {
+        public void add(int blockIdx, int[] rawBuffer, int vertexCount, int[] states, int[] shaderIds, int teBlockId, int lightValue) {
             blockIndex.add(blockIdx);
             blockStart.add(vertexStates.size());
             blockVertexCount.add(vertexCount);
             teBlockIds.add(teBlockId);
+            lightValues.add(lightValue);
             raw.addElements(raw.size(), rawBuffer, 0, vertexCount * AngelicaChunkBuildContext.INTS_PER_VERTEX);
             vertexStates.addElements(vertexStates.size(), states, 0, vertexCount);
             shaderBlockIds.addElements(shaderBlockIds.size(), shaderIds, 0, vertexCount);
@@ -91,6 +91,7 @@ public class DeferredSectionMesh {
             reset(blockStart, VERTEX_TRIM);
             reset(blockVertexCount, VERTEX_TRIM);
             reset(teBlockIds, VERTEX_TRIM);
+            reset(lightValues, VERTEX_TRIM);
         }
 
         private static void reset(IntArrayList list, int cap) {

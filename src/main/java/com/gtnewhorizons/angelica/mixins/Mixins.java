@@ -519,6 +519,7 @@ public enum Mixins implements IMixins {
             , "celeritas.terrain.MixinWorldClient_WorkerAccess"
             , "celeritas.terrain.MixinWorld_WorkerMutationGuard"
             , "celeritas.terrain.MixinTileEntity_AwaitingDescriptor"
+            , "celeritas.terrain.MixinTileEntityRendererPiston"
             , "celeritas.terrain.MixinNetHandlerPlayClient_DescriptorRepair"
             , "celeritas.terrain.MixinWorld_AwaitingDescriptor"
             , "celeritas.terrain.MixinRenderRegion"
@@ -634,6 +635,24 @@ public enum Mixins implements IMixins {
         .addRequiredMod(TargetedMod.DRAGON_API)
         .addClientMixins(
             "dragonapi.MixinSpecialDayTracker"
+        )
+    ),
+
+    DRAGONAPI_ENTITY_BATCH(new MixinBuilder("Entity batching through DragonAPI's entity render event")
+        .setPhase(Phase.EARLY)
+        .addRequiredMod(TargetedMod.DRAGON_API)
+        .setApplyIf(() -> AngelicaConfig.enableEntityBatching)
+        .addClientMixins(
+            "dragonapi.MixinEntityRenderEvent"
+        )
+    ),
+
+    DRAGONAPI_TESR_BATCH(new MixinBuilder("Tile entity batching through DragonAPI's tile entity render event")
+        .setPhase(Phase.EARLY)
+        .addRequiredMod(TargetedMod.DRAGON_API)
+        .setApplyIf(() -> AngelicaConfig.enableTESRProviderDispatch || AngelicaConfig.enableEntityBatching)
+        .addClientMixins(
+            "dragonapi.MixinTileEntityRenderEvent"
         )
     ),
 

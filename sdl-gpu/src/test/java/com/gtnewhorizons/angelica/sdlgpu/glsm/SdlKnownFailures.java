@@ -41,26 +41,19 @@ final class SdlKnownFailures {
     }
 
     private static void bugs(KnownFailures failures) {
-        failures.bug("a framebuffer with only depth, or with a gap in its draw buffers, draws one pixel",
-            "FramebufferSuite.anOutputGoesToTheAttachmentOfItsDrawBuffer",
-            "StateSuite.aBlendedDrawLeavesItsDepthInTheEchoFramebuffer");
+        failures.bug("a framebuffer with a gap in its draw buffers draws one pixel",
+            "FramebufferSuite.anOutputGoesToTheAttachmentOfItsDrawBuffer");
         failures.bug("a texture that was just uploaded is empty when it is drawn into or partly cleared",
             "FramebufferSuite.aTextureDefinedAnewIsTheOneThatIsCleared");
-        failures.bug("after a read inside of a frame the next draw clears the window",
-            "ClearSuite.aDisabledMaskKeepsItsBuffer[framebuffer 0: true]",
-            "LogicOpSuite.aTargetOfAnyKindIsRead[WINDOW]");
         failures.bug("after glViewport the clip stays at the first viewport of the pass",
             "StateSuite.aViewportChangedBetweenDrawsHolds");
-        failures.bug("glDrawBuffer does nothing, and colors land in targets that should stay",
-            "ClearSuite.framebufferZeroWithoutADrawBufferKeepsItsColor",
-            "FramebufferSuite.oneDrawBufferIsWrittenOrNone[with glDrawBuffers: false]");
+        failures.bug("framebuffer 0 has no draw buffer state, and its color is written with GL_NONE",
+            "ClearSuite.framebufferZeroWithoutADrawBufferKeepsItsColor");
         failures.bug("a unit without a texture reads transparent black, and integers read the bits of 1.0",
             "SamplerSuite.anEmptyUnitReadsOpaqueBlack");
         failures.bug("a texture bound to one target of a unit pushes out those of the others, texture 0 too",
             "SamplerSuite.onlyACompleteTextureIsSampled[a 2D array with more layers than texels]",
             "SamplerSuite.onlyACompleteTextureIsSampled[a volume whose depth is the longest]");
-        failures.bug("GL_RGB8 keeps an alpha, which blending reads",
-            "StateSuite.aTargetWithoutAlphaBlendsAsAlphaOne");
         failures.bug("a texture that changes between two draws changes for the wrong one",
             "StateSuite.theNextDrawShowsAChange[the texture's image]",
             "StateSuite.theNextDrawShowsAChange[the texture's texels]");
@@ -465,7 +458,7 @@ final class SdlKnownFailures {
             "VertexInputSuite.aVertexFormatReachesTheShader[packed, signed]",
             "VertexInputSuite.aVertexFormatReachesTheShader[packed]",
             "VertexInputSuite.everyDrawReadsItsDoubles");
-        failures.missing("more than one uniform block in a program, loose uniforms included",
+        failures.missing("more than one named uniform block in a program",
             "ComputeSuite.eachDispatchSeesTheChangeBeforeIt[UNIFORM]",
             "ProgramSuite.blocksFollowTheirBindingsAndRanges");
         failures.missing("images of buffers",

@@ -51,6 +51,7 @@ import static org.lwjgl.system.MemoryUtil.memFree;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.profiling.Tracy;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
+import com.gtnewhorizons.angelica.gpu.texture.PixelCodec;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -558,7 +559,7 @@ public final class ResourceManager {
                         fbo.targetsDirty = true;
                         fbo.cachedFormatsDirty = true;
                         if (meta != null) {
-                            fbo.colorFormats[i] = meta.sdlFormat();
+                            fbo.setColorFormat(i, meta);
                             if (i == 0) {
                                 fbo.width = TextureInfo.mipLevelSize(meta.width(), fbo.colorLevels[0]);
                                 fbo.height = TextureInfo.mipLevelSize(meta.height(), fbo.colorLevels[0]);
@@ -1204,11 +1205,14 @@ public final class ResourceManager {
 
 
     private <V> V getOrCreateLocked(Int2ObjectOpenHashMap<V> map, int key, Supplier<V> factory) {
-        rLock.lock();
-        try {
-            final V s = map.get(key);
-            if (s != null) return s;
-        } finally { rLock.unlock(); }
+        final V existing;
+        if (fastRead()) {
+            existing = map.get(key);
+        } else {
+            rLock.lock();
+            try { existing = map.get(key); } finally { rLock.unlock(); }
+        }
+        if (existing != null) return existing;
         wLock.lock();
         try {
             V s = map.get(key);
@@ -3016,5 +3020,10 @@ public final class ResourceManager {
         plainMappingPoolCount = 0;
     }
 
-    public record TextureMeta(int glTarget, int glFormat, int sdlFormat, int width, int height, int depth, int levels, int usage) {}
+    public record TextureMeta(int glTarget, int glFormat, int sdlFormat, int width, int height, int depth, int levels, int usage) {
+        /** An RGB texture stored with an alpha channel, which has to stay at one: SDL GPU has no swizzle to hide it. */
+        public boolean padsAlpha() {
+            return PixelOps.colorChannelBits(sdlFormat, 3) > 0 && !PixelOps.isSdlFormatInteger(sdlFormat) && PixelCodec.glBaseFormat(glFormat) == GL11.GL_RGB;
+        }
+    }
 }
