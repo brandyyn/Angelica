@@ -825,8 +825,12 @@ class RetainedTesrGroupsGLTest {
             GLSMCurrentAttribs.glColor4f(1f, 1f, 1f, 0.5f);
             ModelPartBatcher.onTextureBind(new ResourceLocation("angelica", "test/tint"), GLSMTextures.getBoundTextureForServerState());
             groups.beginPass(new Matrix4f(), 0, 0, 0, instanced);
+            GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 192, 0);
             withBatcherFields(models, () -> {
                 final int top = LightTint.set(LightTint.sample(world, 0, 0, 0));
+                GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 240, 0);
+                assertEquals(1f, GLSMCurrentAttribs.getShaderColorG(), "a glowing layer stays white");
+                GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 192, 0);
                 assertEquals(0x80 / 255f, GLSMCurrentAttribs.getShaderColorG());
                 assertTrue(models.queueTemplate(part, material));
                 BatchEligibility.begin(BatchEligibility.SAFE, 0L);

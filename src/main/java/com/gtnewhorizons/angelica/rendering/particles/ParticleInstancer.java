@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.particles;
 
+import com.gtnewhorizons.angelica.api.BlockLightProvider;
 import com.gtnewhorizons.angelica.api.particles.ParticleRendering;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
@@ -24,6 +25,7 @@ import com.gtnewhorizons.angelica.profiling.BailClassCounts;
 import com.gtnewhorizons.angelica.proxy.ClientProxy;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import com.gtnewhorizons.angelica.rendering.tesr.InstanceRing;
+import com.gtnewhorizons.angelica.rendering.tesr.LightTint;
 import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import me.jellysquid.mods.sodium.client.gui.SodiumGameOptions;
@@ -128,7 +130,13 @@ public final class ParticleInstancer {
         if (!layerStarted) beginLayer();
         if (!layerActive) {
             if (packActive) bindIds(((ParticleExtension) fx).angelica$getParticleIds(), runTessellator);
-            return renderScaled(fx, runTessellator, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY);
+            final int firstVertex = runTessellator.vertexCount;
+            if (!renderScaled(fx, runTessellator, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY)) {
+                if (!BlockLightProvider.isRegistered()) return false;
+                fx.renderParticle(runTessellator, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY);
+            }
+            LightTint.tintParticle(fx, runTessellator, firstVertex);
+            return true;
         }
         renderActive(fx, runTessellator, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY);
         return true;
@@ -175,12 +183,13 @@ public final class ParticleInstancer {
 
             runTessellator.color = SCRATCH.colorABGR;
             runTessellator.hasColor = true;
-            emit(groupFor(STATE, deferred != null && ParticleRunSplitter.currentRunTranslucent()));
+            emit(fx, groupFor(STATE, deferred != null && ParticleRunSplitter.currentRunTranslucent()));
             direct++;
             return;
         }
 
         if (packActive) bindIds(SCRATCH.packedIds, runTessellator);
+        final int firstVertex = runTessellator.vertexCount;
         CAPTURE.begin(runTessellator.brightness, runTessellator, LAYER_MV);
         fx.renderParticle(CAPTURE, partialTicks, rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY);
         CAPTURE.propagateColor();
@@ -188,26 +197,29 @@ public final class ParticleInstancer {
         if (CAPTURE.spilled()) {
             spilled++;
             if (Tracy.ENABLED) BailClassCounts.PARTICLE_SPILL.add(fx.getClass());
+            LightTint.tintParticle(fx, runTessellator, firstVertex);
             return;
         }
         if (CAPTURE.captured() == 0) return;
 
         if (!ParticleQuadDecoder.decode(CAPTURE.vertices(), CAPTURE.captured(), rotationX, rotationXZ, rotationZ, rotationYZ, rotationXY, SCRATCH)) {
             CAPTURE.replayInto(runTessellator);
+            LightTint.tintParticle(fx, runTessellator, firstVertex);
             undecodable++;
             return;
         }
 
         SCRATCH.colorABGR = CAPTURE.capturedColor();
         SCRATCH.brightness = CAPTURE.capturedBrightness();
-        emit(groupFor(CAPTURE.state(), deferred != null && ParticleRunSplitter.currentRunTranslucent()));
+        emit(fx, groupFor(CAPTURE.state(), deferred != null && ParticleRunSplitter.currentRunTranslucent()));
         captured++;
     }
 
-    private static void emit(Group group) {
+    private static void emit(EntityFX fx, Group group) {
+        final int color = LightTint.tintParticle(fx, SCRATCH.colorABGR, SCRATCH.brightness);
         final ByteBuffer list = MeshBuffer.ensureCapacity(group.list, STRIDE, true);
         group.list = list;
-        ParticleInstancedAttribs.writeInstance(memAddress0(list) + list.position(), SCRATCH.centerX, SCRATCH.centerY, SCRATCH.centerZ, SCRATCH.half, SCRATCH.u0, SCRATCH.v0, SCRATCH.u1, SCRATCH.v1, SCRATCH.colorABGR, SCRATCH.brightness, SCRATCH.packedIds);
+        ParticleInstancedAttribs.writeInstance(memAddress0(list) + list.position(), SCRATCH.centerX, SCRATCH.centerY, SCRATCH.centerZ, SCRATCH.half, SCRATCH.u0, SCRATCH.v0, SCRATCH.u1, SCRATCH.v1, color, SCRATCH.brightness, SCRATCH.packedIds);
         list.position(list.position() + STRIDE);
     }
 

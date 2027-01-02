@@ -223,7 +223,6 @@ public enum Mixins implements IMixins {
             "angelica.entity.MixinModelRenderer",
             "angelica.entity.MixinRenderGlobal_EntityBatch",
             "angelica.entity.MixinRenderItem_Instanced",
-            "angelica.entity.MixinRenderManager_BatchEligibility",
             "angelica.entity.MixinRendererLivingEntity_EquippedDraws",
             "angelica.entity.MixinRendererLivingEntity_GlintClock",
             "angelica.entity.MixinRendererLivingEntity_ModelPassDraws",
@@ -234,6 +233,12 @@ public enum Mixins implements IMixins {
             "angelica.entity.MixinTextureManager",
             "angelica.tesr.MixinTileEntitySpecialRenderer_BatchEligibility"
         )
+    ),
+
+    ANGELICA_ENTITY_DISPATCH(new MixinBuilder("Observe entity renderers for batching, and tint what they draw with colored light")
+        .setPhase(Phase.EARLY)
+        .setApplyIf(() -> AngelicaConfig.enableEntityBatching || BlockLightProvider.coloredLightEnabled())
+        .addClientMixins("angelica.entity.MixinRenderManager_BatchEligibility")
     ),
 
     ANGELICA_ENTITY_SHADOW_REPLAY(new MixinBuilder("Replay entity draws recorded in the shader shadow pass in the main view instead of running each entity renderer again")
@@ -317,7 +322,7 @@ public enum Mixins implements IMixins {
 
     ANGELICA_TESR_PROVIDER_DISPATCH(new MixinBuilder("Route TesrMeshProvider renderers through the batched mesh cache, and observe renderers that mix model parts with their own draws")
         .setPhase(Phase.EARLY)
-        .setApplyIf(() -> AngelicaConfig.enableTESRProviderDispatch || AngelicaConfig.enableEntityBatching)
+        .setApplyIf(() -> AngelicaConfig.enableTESRProviderDispatch || AngelicaConfig.enableEntityBatching || BlockLightProvider.coloredLightEnabled())
         .addClientMixins(
             "angelica.tesr.MixinTileEntityRendererDispatcher"
         )
@@ -548,6 +553,7 @@ public enum Mixins implements IMixins {
             return BlockLightProvider.coloredLightEnabled();
         })
         .addClientMixins(
+            "angelica.lighting.MixinItemRenderer_LightTint",
             "celeritas.light.MixinQuadLightData",
             "celeritas.light.MixinLightDataAccess",
             "celeritas.light.MixinLightDataCache",
@@ -641,7 +647,7 @@ public enum Mixins implements IMixins {
     DRAGONAPI_ENTITY_BATCH(new MixinBuilder("Entity batching through DragonAPI's entity render event")
         .setPhase(Phase.EARLY)
         .addRequiredMod(TargetedMod.DRAGON_API)
-        .setApplyIf(() -> AngelicaConfig.enableEntityBatching)
+        .setApplyIf(() -> AngelicaConfig.enableEntityBatching || BlockLightProvider.coloredLightEnabled())
         .addClientMixins(
             "dragonapi.MixinEntityRenderEvent"
         )
@@ -650,7 +656,7 @@ public enum Mixins implements IMixins {
     DRAGONAPI_TESR_BATCH(new MixinBuilder("Tile entity batching through DragonAPI's tile entity render event")
         .setPhase(Phase.EARLY)
         .addRequiredMod(TargetedMod.DRAGON_API)
-        .setApplyIf(() -> AngelicaConfig.enableTESRProviderDispatch || AngelicaConfig.enableEntityBatching)
+        .setApplyIf(() -> AngelicaConfig.enableTESRProviderDispatch || AngelicaConfig.enableEntityBatching || BlockLightProvider.coloredLightEnabled())
         .addClientMixins(
             "dragonapi.MixinTileEntityRenderEvent"
         )
