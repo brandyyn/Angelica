@@ -142,6 +142,7 @@ public final class FragmentShaderGenerator {
             } else {
                 emitSimpleUnit(sb, key, i, texVar, envColorVar, prevVar, assign);
             }
+            if (i == 1 && key.shaderColor()) sb.append("  color *= u_ShaderColor;\n");
             firstUnit = false;
         }
 

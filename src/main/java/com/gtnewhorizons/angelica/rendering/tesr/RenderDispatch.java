@@ -13,6 +13,15 @@ public final class RenderDispatch {
     private RenderDispatch() {}
 
     public static void renderEntity(Render render, Entity entity, double x, double y, double z, float yaw, float partialTicks) {
+        final int outerTint = LightTint.begin(entity);
+        try {
+            renderTinted(render, entity, x, y, z, yaw, partialTicks);
+        } finally {
+            LightTint.set(outerTint);
+        }
+    }
+
+    private static void renderTinted(Render render, Entity entity, double x, double y, double z, float yaw, float partialTicks) {
         if (!AngelicaConfig.enableEntityBatching) {
             render.doRender(entity, x, y, z, yaw, partialTicks);
             return;
@@ -20,14 +29,12 @@ public final class RenderDispatch {
         final IBatchEligibility holder = (IBatchEligibility) render;
         final byte state = holder.angelica$batchState();
         final boolean recording = AngelicaConfig.entityShadowReplayEnabled() && EntityShadowReplay.beginRenderer(render, entity, partialTicks, state);
-        final int outerTint = ModelPartBatcher.INSTANCE.beginEntityTint(entity);
         BatchEligibility.begin(state, GLSMDraws.drawCalls);
         boolean completed = false;
         try {
             render.doRender(entity, x, y, z, yaw, partialTicks);
             completed = true;
         } finally {
-            ModelPartBatcher.INSTANCE.endEntityTint(outerTint);
             final byte next = BatchEligibility.end(state, GLSMDraws.drawCalls);
             if (recording) EntityShadowReplay.endRenderer(completed, next);
             if (next != state) {
@@ -39,6 +46,7 @@ public final class RenderDispatch {
 
     public static void renderTileEntity(TileEntitySpecialRenderer renderer, TileEntity te, double x, double y, double z, float partialTicks) {
         TesrBatchRenderer.INSTANCE.beginScope();
+        final int outerTint = LightTint.begin(te);
         try {
             if (AngelicaConfig.enableTESRProviderDispatch && TesrProviderDispatch.tryRender(renderer, te, x, y, z)) return;
             if (!AngelicaConfig.enableEntityBatching) {
@@ -59,6 +67,7 @@ public final class RenderDispatch {
                 }
             }
         } finally {
+            LightTint.set(outerTint);
             TesrBatchRenderer.INSTANCE.endScope();
         }
     }

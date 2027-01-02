@@ -48,6 +48,7 @@ public final class GLSMCurrentAttribs {
         glCtx.exitCapture.write(ExitStateCapture.SHADER_COLOR);
         if (r == glCtx.shaderColorR && g == glCtx.shaderColorG && b == glCtx.shaderColorB && a == glCtx.shaderColorA) return;
         glCtx.shaderColorR = r; glCtx.shaderColorG = g; glCtx.shaderColorB = b; glCtx.shaderColorA = a;
+        glCtx.fragmentGeneration++;
         if (GLSMHooks.SHADER_COLOR_CHANGE.hasListeners()) {
             GLSMHooks.shaderColorChangeEvent.red = r;
             GLSMHooks.shaderColorChangeEvent.green = g;

@@ -206,8 +206,9 @@ public final class TesrBatchRenderer {
         if (DepthEcho.replaying() && cannotBlend(material)) return;
         modelView.set(GLSMMatrices.getModelViewMatrix());
         final int packedLight = currentPackedLight(material);
-        final int colorABGR = resolveColor(material);
+        int colorABGR = resolveColor(material);
         if (activePass >= 0) {
+            if (!material.hasLightmap() && !material.special().isGlint()) colorABGR = LightTint.apply(colorABGR);
             final boolean offset = GLSMEnable.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
             final PolygonState polygon = GLSMRasterizer.getPolygonState();
             final PassOverride pass = PassOverride.capture();

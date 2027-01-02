@@ -175,7 +175,7 @@ public class GLContextState {
     // texture matrix changes
     public int texMatrixGeneration;
     public int lightingGeneration;
-    // fog + alpha ref + overlay color
+    // fog + alpha ref + overlay color + shader color
     public int fragmentGeneration;
     // current vertex color
     public int colorGeneration;
@@ -436,6 +436,7 @@ public class GLContextState {
     public float savedFilterAniso = -1.0f;
     public boolean lineQuadsActive = false;
     public boolean lineStippleActive = false;
+    public boolean hueClamp = false;
     public int textureSupersamplingSamples = 1;
     public Instancing ffpInstancing = Instancing.NONE;
     public float lastBrightnessX;

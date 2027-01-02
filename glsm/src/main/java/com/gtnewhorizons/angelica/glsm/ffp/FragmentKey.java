@@ -20,7 +20,7 @@ import org.lwjgl.opengl.GL13;
  *
  * Layout:
  *   long[0]: global bits (14) + unit 0 (45 bits at offset 14), depth peel (59), coverage discard (60), combined glint (61), glint alpha (62), clip discard (63)
- *   long[1..3]: unit 1..3 (45 bits each, low-aligned)
+ *   long[1..3]: unit 1..3 (45 bits each, low-aligned), shader color (bit 63 of long[1])
  * Only max(1, nrEnabledUnits) longs are significant.
  *
  * Per-unit packing (45 bits):
@@ -86,6 +86,7 @@ public final class FragmentKey {
     private static final int BIT_COMBINED_GLINT = 61;
     private static final int BIT_GLINT_REPLACE_ALPHA = 62;
     private static final int BIT_CLIP_DISCARD = 63;
+    private static final int BIT_SHADER_COLOR = 63; // in long[1], it only applies to lightmapped draws
     private static final int BIT_FOG_MODE          = 0;  // 2 bits
     private static final int BIT_ALPHA_TEST        = 2;  // 1 bit
     private static final int BIT_ALPHA_FUNC        = 3;  // 3 bits
@@ -180,6 +181,10 @@ public final class FragmentKey {
             } else {
                 out[i] = unitBits;
             }
+        }
+
+        if ((out[1] & 1L) != 0 && (glCtx.shaderColorR != 1.0f || glCtx.shaderColorG != 1.0f || glCtx.shaderColorB != 1.0f || glCtx.shaderColorA != 1.0f)) {
+            out[1] |= 1L << BIT_SHADER_COLOR;
         }
 
         final int nrEnabled = highestEnabled + 1;
@@ -282,6 +287,8 @@ public final class FragmentKey {
     public int nrEnabledUnits()       { return packed.length == 1 && !unitEnabled(0) ? 0 : packed.length; }
     public boolean overlayEnabled()   { return ((packed[0] >> BIT_OVERLAY_ENABLED) & 1) != 0; }
     public boolean overlayInstanced() { return ((packed[0] >> BIT_OVERLAY_INSTANCED) & 1) != 0; }
+
+    public boolean shaderColor()      { return lightmapEnabled() && (packed[1] & (1L << BIT_SHADER_COLOR)) != 0; }
 
     private long unitBits(int i) {
         return (i == 0) ? (packed[0] >>> GLOBAL_BITS) : packed[i];

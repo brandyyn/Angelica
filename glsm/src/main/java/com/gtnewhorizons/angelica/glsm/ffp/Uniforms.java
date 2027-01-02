@@ -349,6 +349,9 @@ public class Uniforms {
         putVec4(FFPUniformBlock.OVERLAY_COLOR,
             glCtx.overlayR, glCtx.overlayG,
             glCtx.overlayB, glCtx.overlayA);
+        putVec4(FFPUniformBlock.SHADER_COLOR,
+            glCtx.shaderColorR, glCtx.shaderColorG,
+            glCtx.shaderColorB, glCtx.shaderColorA);
 
         final var secondary = glCtx.secondaryColor;
         putVec3(FFPUniformBlock.SECONDARY_COLOR, secondary.getRed(), secondary.getGreen(), secondary.getBlue());

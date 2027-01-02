@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering.celeritas;
 
 import static com.gtnewhorizons.angelica.rendering.StateAwareTessellator.NO_DIRECTIONAL_SHADING;
 
+import com.gtnewhorizons.angelica.api.BlockLightProvider;
 import com.gtnewhorizons.angelica.api.ExtQuadLightData;
 import com.gtnewhorizons.angelica.api.TintComputer;
 import com.gtnewhorizons.angelica.api.TintRegistry;
@@ -86,7 +87,7 @@ public class AngelicaChunkBuildContext extends ChunkBuildContext {
         this.smoothLightPipeline = new SmoothLightPipeline(lightDataCache, VanillaDiffuseProvider.INSTANCE, true);
         this.flatLightPipeline = new FlatLightPipeline(lightDataCache, VanillaDiffuseProvider.INSTANCE, true);
         this.quadView = new VertexArrayQuadView(vertices);
-        this.hasColoredLight = quadLightData instanceof ExtQuadLightData;
+        this.hasColoredLight = quadLightData instanceof ExtQuadLightData && BlockLightProvider.isRegistered();
     }
 
     public void setupLightPipeline(int minBlockX, int minBlockY, int minBlockZ) {
@@ -231,6 +232,8 @@ public class AngelicaChunkBuildContext extends ChunkBuildContext {
                     for (int vIdx = 0; vIdx < 4; vIdx++) {
                         vertices[vIdx].light = quadLightData.lm[vIdx];
                     }
+                } else if (hasColoredLight && lightPipelineReady) {
+                    sampleColoredLight(trueNormal, blockX, blockY, blockZ, worldX, worldY, worldZ);
                 }
             }
 
@@ -285,6 +288,23 @@ public class AngelicaChunkBuildContext extends ChunkBuildContext {
             }
         } else if (!isFluid) {
             fluidQuadLightFace = null;
+        }
+    }
+
+    /** For quads that keep the lightmap their renderer chose. */
+    private void sampleColoredLight(int trueNormal, int blockX, int blockY, int blockZ, int worldX, int worldY, int worldZ) {
+        quadView.setup(trueNormal, blockX, blockY, blockZ);
+        flatLightPipeline.calculate(quadView, worldX, worldY, worldZ, quadLightData, quadView.getCullFace(), quadView.getLightFace(), false, false);
+
+        // Brighter than the light around it, so the renderer made the quad glow
+        final ExtQuadLightData ext = (ExtQuadLightData) quadLightData;
+        final float level = Math.max(ext.angelica$getR()[0], Math.max(ext.angelica$getG()[0], ext.angelica$getB()[0]));
+        for (int vIdx = 0; vIdx < 4; vIdx++) {
+            if ((vertices[vIdx].light & 0xFF) > (level + 1) * 16) {
+                ext.angelica$setRGBValid(false);
+                ext.angelica$setSkyRGBValid(false);
+                return;
+            }
         }
     }
 

@@ -14,6 +14,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -202,6 +203,20 @@ class FFPVertexLightingGLTest {
         GLSMCurrentAttribs.glNormal3f(x, y, z);
         assertSolverMatchesShader(name);
         assertTrue(factor.x < factorCeiling, name + ": factor must stay below " + factorCeiling + ", got " + factor.x);
+    }
+
+    @Test
+    void hueClampKeepsTintThroughOverbrightLighting() {
+        GLSMCurrentAttribs.glNormal3f(0.0f, 1.0f, 0.0f);
+        GLSMCurrentAttribs.glColor4f(0.8f, 0.9f, 1.0f, 1.0f);
+        assertArrayEquals(new float[] { 1.0f, 1.0f, 1.0f }, drawAndReadCenter(false));
+
+        GLStateManager.ctx().hueClamp = true;
+        try {
+            assertArrayEquals(new float[] { 0.8f, 0.9f, 1.0f }, drawAndReadCenter(false), 1.0f / 255.0f);
+        } finally {
+            GLStateManager.ctx().hueClamp = false;
+        }
     }
 
     @Test

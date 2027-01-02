@@ -55,6 +55,7 @@ public final class VertexKey {
     private static final int BIT_LINE_STIPPLE        = BIT_UNIT23_UV_FROM_UNIT0 + 1;
     private static final int BIT_INSTANCING          = BIT_LINE_STIPPLE + 1;
     private static final int BIT_CLIP_EMULATED       = BIT_INSTANCING + 3;
+    private static final int BIT_HUE_CLAMP           = BIT_CLIP_EMULATED + 1;
     private static final long INSTANCING_MASK        = 0x7L;
 
     static {
@@ -83,6 +84,8 @@ public final class VertexKey {
     public boolean lightEnabled(int light)     { return bit(BIT_LIGHT_BASE + light); }
     public boolean lightDirectional(int light) { return bit(BIT_LIGHT_DIR_BASE + light); }
     public boolean colorMaterialEnabled()  { return bit(BIT_COLOR_MATERIAL); }
+    /** Overbright lighting scales the color down instead of clipping each channel. */
+    public boolean hueClamp()              { return bit(BIT_HUE_CLAMP); }
     public boolean separateSpecular()      { return bit(BIT_SEPARATE_SPECULAR); }
     public boolean fogEnabled()            { return bit(BIT_FOG); }
     public int fogDistanceMode()           { return (int)((packed >> BIT_FOG_DIST_MODE) & 0x3); }
@@ -148,6 +151,7 @@ public final class VertexKey {
         final boolean lighting = glCtx.lightingState.isEnabled();
         if (lighting) {
             bits |= (1L << BIT_LIGHTING);
+            if (glCtx.hueClamp) bits |= (1L << BIT_HUE_CLAMP);
 
             for (int i = 0; i < FFP_LIGHT_COUNT; i++) {
                 if (!glCtx.lightStates[i].isEnabled()) continue;

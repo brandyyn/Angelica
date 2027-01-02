@@ -136,6 +136,29 @@ class FFPCombineShaderTest {
     }
 
     @Test
+    void shaderColorOnlyReachesLightmappedDraws() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMTextures.enableTexture();
+        bindUnitTexture();
+        try {
+            GLSMCurrentAttribs.setShaderColor(0.25f, 0.5f, 1f, 1f);
+            assertFalse(FragmentKey.fromState().shaderColor());
+
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+            GLSMTextures.enableTexture();
+            bindUnitTexture();
+            final FragmentKey tinted = FragmentKey.fromState();
+            assertTrue(tinted.shaderColor());
+            final String source = FragmentShaderGenerator.generate(tinted);
+            assertTrue(source.contains("color *= u_ShaderColor;"));
+            assertTrue(compileShader(source, GL20.GL_FRAGMENT_SHADER) > 0);
+        } finally {
+            GLSMCurrentAttribs.setShaderColor(1f, 1f, 1f, 1f);
+        }
+        assertFalse(FragmentKey.fromState().shaderColor());
+    }
+
+    @Test
     void testXaeroMultiUnitCombineCompiles() {
         setupXaeroState();
 

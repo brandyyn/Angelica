@@ -798,15 +798,8 @@ class RetainedTesrGroupsGLTest {
         final World world = mock(World.class);
         Reflect.set(world, "provider", mock(WorldProvider.class));
         world.skylightSubtracted = 4;
-        final Entity outer = mock(Entity.class);
-        outer.worldObj = world;
-        outer.addedToChunk = true;
         final Entity synthetic = mock(Entity.class);
         synthetic.worldObj = world;
-        final Entity unlit = mock(Entity.class);
-        unlit.worldObj = world;
-        unlit.addedToChunk = true;
-        unlit.posX = 100;
         final BlockLightProvider provider = new BlockLightProvider() {
             @Override
             public int getBlockLightRGB(IBlockAccess access, int x, int y, int z) {
@@ -833,16 +826,20 @@ class RetainedTesrGroupsGLTest {
             ModelPartBatcher.onTextureBind(new ResourceLocation("angelica", "test/tint"), GLSMTextures.getBoundTextureForServerState());
             groups.beginPass(new Matrix4f(), 0, 0, 0, instanced);
             withBatcherFields(models, () -> {
-                final int top = models.beginEntityTint(outer);
+                final int top = LightTint.set(LightTint.sample(world, 0, 0, 0));
+                assertEquals(0x80 / 255f, GLSMCurrentAttribs.getShaderColorG());
                 assertTrue(models.queueTemplate(part, material));
-                final int nested = models.beginEntityTint(synthetic);
+                BatchEligibility.begin(BatchEligibility.SAFE, 0L);
+                final int nested = LightTint.begin(synthetic);
+                BatchEligibility.end(BatchEligibility.SAFE, 0L);
                 assertTrue(models.queueTemplate(part, material));
-                models.endEntityTint(nested);
-                final int dark = models.beginEntityTint(unlit);
+                LightTint.set(nested);
+                final int dark = LightTint.set(LightTint.sample(world, 100, 0, 0));
                 assertTrue(models.queueTemplate(part, material));
-                models.endEntityTint(dark);
+                LightTint.set(dark);
                 assertTrue(models.queueTemplate(part, material));
-                models.endEntityTint(top);
+                LightTint.set(top);
+                assertEquals(1f, GLSMCurrentAttribs.getShaderColorG());
                 assertTrue(models.queueTemplate(part, material));
             }, "activeSource", source, "activeGroups", groups, "active", true);
 
@@ -852,9 +849,9 @@ class RetainedTesrGroupsGLTest {
             groups.clear();
             groups.beginPass(new Matrix4f(), 0, 0, 0, instanced);
             withBatcherFields(models, () -> {
-                final int top = models.beginEntityTint(outer);
+                final int top = LightTint.set(LightTint.sample(world, 0, 0, 0));
                 assertTrue(models.queueTemplate(part, EntityMaterials.ITEM_GLINT));
-                models.endEntityTint(top);
+                LightTint.set(top);
             }, "activeSource", source, "activeGroups", groups, "active", true);
             assertArrayEquals(new int[] { 0x80FFFFFF }, RetainedTesrTestSupport.onlyGroup(groups).templateColumns.colors.toIntArray());
         } finally {

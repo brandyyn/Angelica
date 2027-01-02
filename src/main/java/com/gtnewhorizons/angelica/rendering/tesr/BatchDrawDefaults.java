@@ -1,10 +1,13 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
+import com.gtnewhorizons.angelica.api.BlockLightProvider;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.TextureUtilHooks;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.program.Program;
@@ -20,6 +23,8 @@ public final class BatchDrawDefaults {
     private final Matrix4f callerTextureMatrix = new Matrix4f();
     private int callerFramebuffer = -1;
     private int callerProgram;
+    private int callerLightTint;
+    private boolean callerHueClamp;
     private boolean textureMatrixReset;
     private boolean filterPaused;
     private boolean overridesCleared;
@@ -42,6 +47,11 @@ public final class BatchDrawDefaults {
                 GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, passFramebuffer);
             }
         }
+        callerLightTint = LightTint.set(LightTint.NONE);
+        // Batched colors carry their light tint into lighting, where clipping would wash it out
+        final GLContextState glCtx = GLStateManager.ctx();
+        callerHueClamp = glCtx.hueClamp;
+        glCtx.hueClamp = BlockLightProvider.isRegistered();
         final int program = GLSMPrograms.getActiveProgram();
         if (program != 0 && !Program.isManagedBind(program) && !(pack && DepthColorStorage.isOwnedProgram(program))) {
             callerProgram = program;
@@ -79,6 +89,8 @@ public final class BatchDrawDefaults {
             callerProgram = 0;
             GLSMPrograms.glUseProgram(program);
         }
+        GLStateManager.ctx().hueClamp = callerHueClamp;
+        LightTint.set(callerLightTint);
         if (callerFramebuffer >= 0) {
             final int framebuffer = callerFramebuffer;
             callerFramebuffer = -1;

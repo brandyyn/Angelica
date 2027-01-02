@@ -234,6 +234,7 @@ public final class VertexShaderGenerator {
             }
         }
 
+        if (key.hueClamp()) sb.append("  color0 /= max(1.0, max(color0.r, max(color0.g, color0.b)));\n");
         sb.append("  v_Color = vec4(clamp(color0, 0.0, 1.0), outAlpha);\n");
         if (key.separateSpecular()) {
             sb.append("  v_SpecularColor = clamp(specAccum, 0.0, 1.0);\n");
